@@ -1,6 +1,7 @@
 {
   "domain": "laifen_l1_pro",
   "name": "Laifen L1 Pro",
+  "after_dependencies": ["frontend"],
   "bluetooth": [
     {
       "local_name": "LFFL01-P-*"

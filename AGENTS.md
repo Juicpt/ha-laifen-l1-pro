@@ -6,6 +6,7 @@
 
 - 协议、蓝牙连接、状态回读与 HA 平台分别维护。写操作串行执行，以设备通知或重新查询的结果更新实体。定时操作按灯具当前列表分配 ID，并保留其他条目。
 - 更新动作或实体时，同步检查 `services.yaml`、英文和简体中文翻译。用一次真实 HA 加载验证入口，并按改动范围检查状态回读。
+- 更新 `custom_components/laifen_l1_pro/frontend/device-page.js` 时运行 `node --test tests/test_device_page.mjs`。在目标 HA 的设备详情页确认布局和回读。前端以集成和实体翻译键识别 FL71 控件，复用原生 HA 卡片，遇到不兼容的设备页结构时保留原生实体列表。
 - 提交前运行 `git diff --check` 和集成编译检查。发布前检查 HACS Action 和 Hassfest，并核对目标 Home Assistant 版本。
 - 用 `uv` 显式选择目标 HA 使用的 Python 次版本。本地验证可用该维护分支的最新兼容补丁，发布验证以目标 HA 的 `.python-version` 为准，并核对 `requires-python`。当前 HA Core `2026.12.0` 的基线是 `3.14.10`，最低要求是 `3.14.2`。编译检查运行 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro`，也可将 `--python` 指向同版解释器的路径。 [HA Python 基线](https://github.com/home-assistant/core/blob/2026.12.0/.python-version) · [HA 运行要求](https://github.com/home-assistant/core/blob/2026.12.0/pyproject.toml) · [uv 版本选择](https://docs.astral.sh/uv/concepts/python-versions/#requesting-a-version)
 - 测试记录使用去标识化示例。公开仓库收录安装运行文件、项目说明和发布校验配置。
