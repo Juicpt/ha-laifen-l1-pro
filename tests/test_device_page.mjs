@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
 import { installDevicePageLayout } from "../custom_components/laifen_l1_pro/frontend/device-page.js";
@@ -15,13 +14,9 @@ const entry = (entity_id, translation_key, options = {}) => ({
   ...options,
 });
 
-function setup({ errorCard = false } = {}) {
+function setup({ nativeTileMissing = false } = {}) {
   class DevicePage {
     updated() {}
-
-    requestUpdate() {
-      this.updated();
-    }
   }
 
   const entries = [
@@ -42,7 +37,6 @@ function setup({ errorCard = false } = {}) {
     },
   };
   const page = Object.assign(new DevicePage(), {
-    isConnected: true,
     deviceId: "lamp",
     hass: {
       devices: {
@@ -60,6 +54,11 @@ function setup({ errorCard = false } = {}) {
           children: [],
           style: { setProperty() {} },
           setAttribute() {},
+          setConfig: tag === "hui-tile-card" && nativeTileMissing
+            ? undefined
+            : function (config) {
+                this.config = config;
+              },
           append(...children) {
             this.children.push(...children);
           },
@@ -73,20 +72,13 @@ function setup({ errorCard = false } = {}) {
       },
     },
   });
-  installDevicePageLayout(DevicePage, async () => ({
-    createCardElement: (config) => ({
-      config,
-      localName: errorCard ? "hui-error-card" : `hui-${config.type}-card`,
-      style: { setProperty() {} },
-    }),
-  }));
+  installDevicePageLayout(DevicePage);
   return { page, control, entries };
 }
 
-test("the renamed master is first and the lighting card has two dimmers and the shared controls", async () => {
+test("opening device settings directly pins the renamed master and shows native dimmers", () => {
   const { page, control } = setup();
   page.updated();
-  await setImmediate();
 
   assert.deepEqual(control.entities.map(({ entity_id }) => entity_id), [
     "light.renamed_power",
@@ -105,10 +97,9 @@ test("the renamed master is first and the lighting card has two dimmers and the 
   ]);
 });
 
-test("state and language updates reuse the lighting card and refresh the native controls", async () => {
+test("state and language updates reuse the lighting card and refresh the native controls", () => {
   const { page, control } = setup();
   page.updated();
-  await setImmediate();
   const lighting = control.lighting;
   page.hass = { ...page.hass, locale: { language: "zh-Hans" }, states: {} };
   page.updated();
@@ -119,10 +110,9 @@ test("state and language updates reuse the lighting card and refresh the native 
   assert.ok(lighting.children[0].children.every((card) => card.hass === page.hass));
 });
 
-test("disabled lights stay in the native list when the registry changes", async () => {
+test("disabled lights stay in the native list when the registry changes", () => {
   const { page, control, entries } = setup();
   page.updated();
-  await setImmediate();
   control.entities = entries.map((entity) =>
     entity.translation_key === "lower" ? { ...entity, disabled_by: "user" } : entity
   );
@@ -135,10 +125,9 @@ test("disabled lights stay in the native list when the registry changes", async 
   ]);
 });
 
-test("opening another device removes the enhancement from a reused native page", async () => {
+test("opening another device removes the enhancement from a reused native page", () => {
   const { page, control } = setup();
   page.updated();
-  await setImmediate();
   const otherControls = [entry("switch.another_device", "seat_sensing", { device_id: "other" })];
   control.entities = otherControls;
   page.deviceId = "other";
@@ -157,10 +146,9 @@ test("an unknown native card shape leaves the original device list accessible", 
   assert.equal(control.entities, entries);
 });
 
-test("native card factory errors leave all light controls accessible", async () => {
-  const { page, control, entries } = setup({ errorCard: true });
+test("missing native tile components leave all light controls accessible", () => {
+  const { page, control, entries } = setup({ nativeTileMissing: true });
   page.updated();
-  await setImmediate();
 
   assert.equal(control.lighting, undefined);
   assert.equal(control.entities, entries);

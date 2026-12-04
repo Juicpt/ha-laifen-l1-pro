@@ -14,7 +14,7 @@ function findControlCard(page) {
   ).find((card) => card.header === heading && Array.isArray(card.entities));
 }
 
-function buildLayout(page, control, source, createCardElement) {
+function buildLayout(page, control, source) {
   const find = (key, prefix) =>
     source.find((entry) =>
       entry.platform === domain &&
@@ -35,9 +35,16 @@ function buildLayout(page, control, source, createCardElement) {
   );
   if (master) controls.unshift(master);
 
+  const document = page.ownerDocument;
+  // These HA cards are registered by the device page's frontend bundle.
+  // Their setConfig API also works when the session starts in Settings.
+  const createCard = (type, config) => {
+    const card = document.createElement(`hui-${type}-card`);
+    card.setConfig({ type, ...config });
+    return card;
+  };
   const cards = zones.map(({ entity_id: entity, stateName: name }) =>
-    createCardElement({
-      type: "tile",
+    createCard("tile", {
       entity,
       name,
       tap_action: { action: "more-info" },
@@ -46,8 +53,7 @@ function buildLayout(page, control, source, createCardElement) {
     }),
   );
   if (shared.length) {
-    cards.push(createCardElement({
-      type: "entities",
+    cards.push(createCard("entities", {
       show_header_toggle: false,
       entities: shared.map(({ entity_id, stateName }) => ({
         entity: entity_id,
@@ -55,11 +61,9 @@ function buildLayout(page, control, source, createCardElement) {
       })),
     }));
   }
-  if (cards.some((card) => card.localName === "hui-error-card")) return;
 
   let panel;
   if (cards.length) {
-    const document = page.ownerDocument;
     panel = document.createElement("ha-card");
     panel.setAttribute("outlined", "");
     const body = document.createElement("div");
@@ -86,14 +90,11 @@ function restoreLayout(layout) {
   }
 }
 
-export function installDevicePageLayout(DevicePage, loadCardHelpers) {
+export function installDevicePageLayout(DevicePage) {
   const nativeUpdated = DevicePage.prototype.updated;
   if (typeof nativeUpdated !== "function") return;
 
   const layouts = new WeakMap();
-  const waiting = new WeakSet();
-  let cardHelpers;
-  let createCardElement;
 
   // Let Home Assistant write its native cards first. Only modify the controls
   // card for the matching device, with the entity registry as the source.
@@ -110,27 +111,13 @@ export function installDevicePageLayout(DevicePage, loadCardHelpers) {
       }
       if (!control) return;
 
-      if (!createCardElement) {
-        if (waiting.has(this)) return;
-        waiting.add(this);
-        cardHelpers ??= Promise.resolve()
-          .then(loadCardHelpers)
-          .catch(() => undefined);
-        cardHelpers.then((helpers) => {
-          if (typeof helpers?.createCardElement !== "function") return;
-          createCardElement = helpers.createCardElement;
-          if (this.isConnected) this.requestUpdate();
-        });
-        return;
-      }
-
       const source = layout && control.entities === layout.controls
         ? layout.source
         : control.entities;
       if (source !== layout?.source) {
         restoreLayout(layout);
         layouts.delete(this);
-        layout = buildLayout(this, control, source, createCardElement);
+        layout = buildLayout(this, control, source);
         if (!layout) return;
         layouts.set(this, layout);
       }
@@ -149,7 +136,5 @@ export function installDevicePageLayout(DevicePage, loadCardHelpers) {
 }
 
 if (globalThis.customElements) {
-  customElements.whenDefined(pageTag).then((DevicePage) => {
-    installDevicePageLayout(DevicePage, () => globalThis.loadCardHelpers?.());
-  });
+  customElements.whenDefined(pageTag).then(installDevicePageLayout);
 }

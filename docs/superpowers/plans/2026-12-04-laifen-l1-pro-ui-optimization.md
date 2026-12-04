@@ -126,6 +126,7 @@
 - [x] 用 Node 测试固定整灯置顶、灯光分组、实体改名、设备切换和前端不兼容时的行为。
 - [x] 由 `custom_components/laifen_l1_pro/` 注册前端模块。模块通过注册表标识识别当前 FL71 与灯光实体，使用原生 HA 卡片绑定实际实体 ID。HA 设备页结构不匹配时使用原生布局。
 - [x] 更新使用文档与 AGENTS.md。运行 Node 设备页测试、Python 维护测试和集成编译检查，按 `feat(ui): improve native FL71 device controls` 边界进行本地提交。
+- [ ] 从新浏览器标签直接打开设备页。使用该页已加载的 HA 控件，覆盖无看板辅助接口的启动路径，按 `fix(ui): support opening FL71 device settings directly` 边界进行本地提交。
 - [ ] 安装到本机 HA，核对桌面与手机布局、至少一次控制和真机回读，以及切换到另一设备时的表现。
 
 ## 验收记录
