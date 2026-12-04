@@ -42,6 +42,10 @@ _RADAR_WRITES = {
 }
 
 
+class _UnconfirmedState(LampError):
+    """The lamp acknowledged the write but kept reporting a different state."""
+
+
 class LampCoordinator:
     def __init__(self, client: LampClient, clock: Callable[[], datetime] = datetime.now) -> None:
         self.client = client
@@ -90,11 +94,25 @@ class LampCoordinator:
             actual = await self._read_status()
             if predicate(actual):
                 return actual
-        raise LampError(f"lamp state did not confirm {wire:04X}")
+        raise _UnconfirmedState(f"lamp state did not confirm {wire:04X}")
 
     async def _mutate(self, wire: int, data: bytes, predicate) -> p.LampState:
         await self._ack(wire, data)
-        return await self._confirm(wire, predicate)
+        try:
+            return await self._confirm(wire, predicate)
+        except _UnconfirmedState:
+            current = self.state
+            if wire != p.SEAT_HOLD or current is None:
+                raise
+            if predicate(current):
+                return current
+            distance = current.seat_distance
+            if not current.power or not current.seat_enabled or distance not in p.DISTANCES:
+                raise
+
+            # Some firmware applies a pending hold time when it receives the range again.
+            await self._ack(p.SEAT_DISTANCE, bytes((distance,)))
+            return await self._confirm(wire, lambda s: predicate(s) and s.seat_distance == distance)
 
     async def _set_master(self, on: bool) -> None:
         await self._mutate(p.MASTER, bytes((on,)), lambda s: s.power == on)
