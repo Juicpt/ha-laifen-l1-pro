@@ -2,13 +2,29 @@ name: Validate
 
 on:
   push:
+    branches:
+      - '**'
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Compile integration and test release tooling
+        env:
+          PYTHON_BASELINE: '3.14.10'
+        run: |
+          uv run --no-project --python "$PYTHON_BASELINE" python -m compileall -q custom_components/laifen_l1_pro
+          uv run --no-project --python "$PYTHON_BASELINE" python -m unittest discover -s tests -p test_release.py
   hassfest:
     runs-on: ubuntu-latest
     steps:
