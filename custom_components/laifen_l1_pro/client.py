@@ -1,0 +1,207 @@
+"""An exclusive transaction over one FL71 GATT connection."""
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+import logging
+from typing import TYPE_CHECKING
+
+from . import protocol as p
+
+if TYPE_CHECKING:
+    from bleak import BleakClient
+
+_LOGGER = logging.getLogger(__name__)
+type Connect = Callable[[Callable[["BleakClient"], None]], Awaitable["BleakClient"]]
+
+
+class LampError(Exception):
+    """Base error suitable for reporting to Home Assistant."""
+
+
+class LampUnavailable(LampError):
+    """The lamp or its transport is unavailable."""
+
+
+class LampSessionChanged(LampUnavailable):
+    """The transaction's connection ended before the next request."""
+
+
+class LampTimeout(LampUnavailable):
+    """A transport write or application reply timed out."""
+
+
+class UnsupportedLamp(LampError):
+    """The device does not identify as an FL71."""
+
+
+@dataclass(frozen=True, slots=True)
+class LampIdentity:
+    name: str
+    firmware: str
+
+
+class LampClient:
+    def __init__(
+        self,
+        address: str,
+        connect: Connect,
+        *,
+        on_state: Callable[[p.LampState | None], None] | None = None,
+        reply_timeout: float = 2.5,
+    ) -> None:
+        self.address = address.upper()
+        self.state: p.LampState | None = None
+        self.on_state = on_state
+        self._connect = connect
+        self._reply_timeout = reply_timeout
+        self._lock = asyncio.Lock()
+        self._client = None
+        self._characteristic = None
+        self._generation = 0
+        self._transaction_generation: int | None = None
+        self._pending: tuple[int, asyncio.Future[p.Frame | None]] | None = None
+
+    def _publish(self, state: p.LampState | None) -> None:
+        if self.state == state:
+            return
+        self.state = state
+        if self.on_state is not None:
+            self.on_state(state)
+
+    def _receive(self, generation: int, data: bytearray) -> None:
+        if generation != self._generation:
+            return
+        try:
+            frame = p.decode_notification(bytes(data))
+            if frame.wire == p.STATUS_REPLY:
+                state = p.parse_status(frame)
+                if state.address != self.address:
+                    return
+                self._publish(state)
+        except ValueError:
+            _LOGGER.debug("Ignoring malformed FL71 notification")
+            return
+        if self._pending is not None:
+            expected, future = self._pending
+            if frame.wire == expected and not future.done():
+                future.set_result(frame)
+
+    def _lost(self, generation: int) -> None:
+        if generation != self._generation:
+            return
+        self._generation += 1
+        self._client = self._characteristic = None
+        if self._pending is not None:
+            future = self._pending[1]
+            if not future.done():
+                future.set_result(None)
+        self._publish(None)
+
+    async def _drop(self) -> None:
+        client = self._client
+        self._lost(self._generation)
+        if client is not None and client.is_connected:
+            try:
+                async with asyncio.timeout(5):
+                    await client.disconnect()
+            except Exception:
+                _LOGGER.debug("Closing FL71 connection failed", exc_info=True)
+
+    async def _open(self) -> None:
+        if self._client is not None and self._client.is_connected:
+            return
+        await self._drop()
+        generation = self._generation
+        try:
+            async with asyncio.timeout(18):
+                client = await self._connect(lambda _: self._lost(generation))
+                self._client = client
+                char = client.services.get_characteristic(p.CHARACTERISTIC_UUID)
+                if (
+                    char is None or char.service_uuid.lower() != p.SERVICE_UUID
+                    or not {"write", "notify"}.issubset(char.properties)
+                ):
+                    raise UnsupportedLamp("missing FF01/FF02 write/notify characteristic")
+                self._characteristic = char
+                # Allow the FL71 GATT server to settle on a newly opened link.
+                await asyncio.sleep(0.25)
+                await client.start_notify(char, lambda _, data: self._receive(generation, data))
+        except (asyncio.CancelledError, LampError):
+            await self._drop()
+            raise
+        except TimeoutError as err:
+            await self._drop()
+            raise LampTimeout("connection or subscription timed out") from err
+        except Exception as err:
+            await self._drop()
+            raise LampUnavailable(f"could not subscribe to the lamp ({err})") from err
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[LampClient]:
+        async with self._lock:
+            try:
+                yield self
+            finally:
+                self._transaction_generation = None
+
+    async def request(
+        self, wire: int, payload: bytes, expected: int, *, reconcile: bool = False,
+    ) -> p.Frame:
+        """Write once. Only readback of an ambiguous result can reconnect in a transaction."""
+        if (
+            self._transaction_generation is not None and not reconcile
+            and (
+                self._transaction_generation != self._generation
+                or self._client is None or not self._client.is_connected
+            )
+        ):
+            raise LampSessionChanged("lamp disconnected before the next request")
+        await self._open()
+        client, char = self._client, self._characteristic
+        if client is None or char is None or not client.is_connected:
+            raise LampUnavailable("lamp disconnected while subscribing")
+        self._transaction_generation = self._generation
+        future = asyncio.get_running_loop().create_future()
+        self._pending = expected, future
+        try:
+            async with asyncio.timeout(6):
+                await client.write_gatt_char(char, p.encode_request(wire, payload), response=True)
+            async with asyncio.timeout(self._reply_timeout):
+                result = await future
+            if result is None:
+                raise LampUnavailable("lamp disconnected before its reply")
+            return result
+        except TimeoutError as err:
+            await self._drop()
+            raise LampTimeout(f"no reply for {wire:04X}") from err
+        except asyncio.CancelledError:
+            await self._drop()
+            raise
+        except LampError:
+            raise
+        except Exception as err:
+            await self._drop()
+            raise LampUnavailable(f"could not write {wire:04X} ({err})") from err
+        finally:
+            self._pending = None
+            future.cancel()
+
+    async def identify(self) -> LampIdentity:
+        async with self.transaction():
+            model = await self.request(p.READ_MODEL, b"", p.MODEL_REPLY)
+            if model.payload != p.MODEL:
+                raise UnsupportedLamp("device did not identify as FL71")
+            status = p.parse_status(await self.request(p.READ_STATUS, b"", p.STATUS_REPLY))
+            version = await self.request(p.READ_VERSION, b"", p.VERSION_REPLY)
+            try:
+                firmware = version.payload.rstrip(b"\x00").decode("utf-8")
+            except UnicodeDecodeError as err:
+                raise UnsupportedLamp("invalid firmware reply") from err
+            if not firmware:
+                raise UnsupportedLamp("empty firmware reply")
+            return LampIdentity(status.name, firmware)
+
+    async def close(self) -> None:
+        async with self._lock:
+            await self._drop()

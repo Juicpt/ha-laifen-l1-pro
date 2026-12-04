@@ -1,0 +1,294 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "添加徕芬 L1 Pro",
+        "description": "选择已发现的灯具，或输入其蓝牙地址。",
+        "data": {
+          "lamp": "发现的灯具",
+          "address": "蓝牙地址"
+        }
+      },
+      "confirm": {
+        "title": "连接徕芬 L1 Pro",
+        "description": "连接后会读取型号和当前灯光状态。"
+      }
+    },
+    "error": {
+      "not_supported": "设备回包不符合 L1 Pro（FL71）协议。",
+      "cannot_connect": "无法读回灯具。请确认灯具接通市电并释放手机蓝牙连接。",
+      "invalid_address": "请输入六段蓝牙地址，例如 AA:BB:CC:DD:EE:FF。"
+    },
+    "abort": {
+      "not_supported": "设备不符合 L1 Pro 协议。",
+      "already_configured": "这台灯已经添加。",
+      "already_in_progress": "正在添加这台灯。"
+    }
+  },
+  "entity": {
+    "light": {
+      "master": {
+        "name": "整灯"
+      },
+      "upper": {
+        "name": "上灯"
+      },
+      "lower": {
+        "name": "下灯"
+      }
+    },
+    "number": {
+      "seat_hold_seconds": {
+        "name": "感应保持时长"
+      },
+      "color_temperature": {
+        "name": "共享色温"
+      },
+      "delay_minutes": {
+        "name": "延时关闭分钟"
+      }
+    },
+    "select": {
+      "seat_distance": {
+        "name": "感应距离档位",
+        "state": {
+          "near": "近（100 cm）",
+          "medium": "中（150 cm）",
+          "far": "远（200 cm）"
+        }
+      },
+      "scene": {
+        "name": "场景",
+        "state": {
+          "free": "自由调节",
+          "reading": "全桌读写",
+          "screen_reading": "屏幕阅读",
+          "focus": "专注提升",
+          "drawing": "绘画文创",
+          "story_time": "童话伴读"
+        }
+      }
+    },
+    "switch": {
+      "seat_enabled": {
+        "name": "入座感应"
+      },
+      "key_sound": {
+        "name": "按键提示音"
+      },
+      "auto_brightness": {
+        "name": "亮度自适应"
+      },
+      "daylight": {
+        "name": "日光同行"
+      },
+      "night_enabled": {
+        "name": "智能夜灯"
+      },
+      "delay_enabled": {
+        "name": "延时关闭"
+      }
+    },
+    "time": {
+      "night_start": {
+        "name": "夜灯开始"
+      },
+      "night_end": {
+        "name": "夜灯结束"
+      }
+    },
+    "sensor": {
+      "seat_distance": {
+        "name": "感应距离"
+      },
+      "seat_hold_seconds": {
+        "name": "感应保持时间"
+      },
+      "fault_code": {
+        "name": "故障码"
+      }
+    },
+    "binary_sensor": {
+      "light_sensor_fault": {
+        "name": "光感异常"
+      },
+      "radar_fault": {
+        "name": "雷达异常"
+      }
+    }
+  },
+  "selector": {
+    "schedule_mode": {
+      "options": {
+        "window": "开关时段",
+        "turn_on": "定时开灯",
+        "turn_off": "定时关灯"
+      }
+    },
+    "repeat": {
+      "options": {
+        "once": "仅一次",
+        "daily": "每天",
+        "weekly": "指定星期"
+      }
+    },
+    "weekdays": {
+      "options": {
+        "mon": "周一",
+        "tue": "周二",
+        "wed": "周三",
+        "thu": "周四",
+        "fri": "周五",
+        "sat": "周六",
+        "sun": "周日"
+      }
+    }
+  },
+  "services": {
+    "apply_lighting": {
+      "name": "应用自定义灯光",
+      "description": "一次应用上下灯开关、亮度和共享色温。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        },
+        "upper_on": {
+          "name": "上灯开关",
+          "description": "设置上灯是否开启。"
+        },
+        "upper_brightness_pct": {
+          "name": "上灯亮度（%）",
+          "description": "开启时为 1 至 100，关闭时可用 0 至 100。"
+        },
+        "lower_on": {
+          "name": "下灯开关",
+          "description": "设置下灯是否开启。"
+        },
+        "lower_brightness_pct": {
+          "name": "下灯亮度（%）",
+          "description": "开启时为 1 至 100，关闭时可用 0 至 100。"
+        },
+        "color_temp_kelvin": {
+          "name": "共享色温",
+          "description": "以 10 K 为步进的色温值。"
+        }
+      }
+    },
+    "get_schedules": {
+      "name": "查询灯具定时",
+      "description": "读取灯具本地定时列表。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        }
+      }
+    },
+    "create_schedule": {
+      "name": "新建灯具定时",
+      "description": "在空槽内新建定时。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        },
+        "enabled": {
+          "name": "启用",
+          "description": "启用灯具上的这条定时。"
+        },
+        "mode": {
+          "name": "类型",
+          "description": "选择定时开灯、关灯或开关时段。"
+        },
+        "repeat": {
+          "name": "重复方式",
+          "description": "选择仅一次、每天或指定星期。"
+        },
+        "weekdays": {
+          "name": "星期",
+          "description": "按周重复时至少选择一天。"
+        },
+        "start": {
+          "name": "开灯时间",
+          "description": "开灯和时段定时使用灯具本地时间。"
+        },
+        "end": {
+          "name": "关灯时间",
+          "description": "关灯和时段定时使用灯具本地时间。"
+        }
+      }
+    },
+    "update_schedule": {
+      "name": "编辑灯具定时",
+      "description": "更新指定 ID 的定时。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        },
+        "schedule_id": {
+          "name": "定时 ID",
+          "description": "使用查询灯具定时返回的 ID。"
+        },
+        "enabled": {
+          "name": "启用",
+          "description": "启用灯具上的这条定时。"
+        },
+        "mode": {
+          "name": "类型",
+          "description": "选择定时开灯、关灯或开关时段。"
+        },
+        "repeat": {
+          "name": "重复方式",
+          "description": "选择仅一次、每天或指定星期。"
+        },
+        "weekdays": {
+          "name": "星期",
+          "description": "按周重复时至少选择一天。"
+        },
+        "start": {
+          "name": "开灯时间",
+          "description": "开灯和时段定时使用灯具本地时间。"
+        },
+        "end": {
+          "name": "关灯时间",
+          "description": "关灯和时段定时使用灯具本地时间。"
+        }
+      }
+    },
+    "set_schedule_enabled": {
+      "name": "启用或停用灯具定时",
+      "description": "修改指定定时的启用状态。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        },
+        "schedule_id": {
+          "name": "定时 ID",
+          "description": "使用查询灯具定时返回的 ID。"
+        },
+        "enabled": {
+          "name": "启用",
+          "description": "启用灯具上的这条定时。"
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "删除灯具定时",
+      "description": "删除指定 ID 的灯具定时。",
+      "fields": {
+        "device_id": {
+          "name": "灯具",
+          "description": "选择要控制的徕芬 L1 Pro。"
+        },
+        "schedule_id": {
+          "name": "定时 ID",
+          "description": "使用查询灯具定时返回的 ID。"
+        }
+      }
+    }
+  }
+}

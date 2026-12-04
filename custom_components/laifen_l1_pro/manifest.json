@@ -1,0 +1,23 @@
+{
+  "domain": "laifen_l1_pro",
+  "name": "Laifen L1 Pro",
+  "bluetooth": [
+    {
+      "local_name": "LFFL01-P-*"
+    }
+  ],
+  "codeowners": [
+    "@Juicpt"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth",
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/Juicpt/ha-laifen-l1-pro#readme",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Juicpt/ha-laifen-l1-pro/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

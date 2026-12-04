@@ -1,0 +1,283 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add a Laifen L1 Pro",
+        "description": "Choose a discovered lamp or enter its Bluetooth address.",
+        "data": {
+          "lamp": "Discovered lamp",
+          "address": "Bluetooth address"
+        }
+      },
+      "confirm": {
+        "title": "Connect to a Laifen L1 Pro",
+        "description": "The integration will read the model and current lamp state."
+      }
+    },
+    "error": {
+      "not_supported": "The device did not identify as a Laifen L1 Pro (FL71).",
+      "cannot_connect": "The lamp did not respond. Check power, range, and any active phone connection.",
+      "invalid_address": "Enter a Bluetooth address such as AA:BB:CC:DD:EE:FF."
+    },
+    "abort": {
+      "not_supported": "The device is not a supported L1 Pro.",
+      "already_configured": "The lamp is already configured.",
+      "already_in_progress": "A configuration flow is already in progress."
+    }
+  },
+  "entity": {
+    "light": {
+      "master": {
+        "name": "Power"
+      },
+      "upper": {
+        "name": "Upper light"
+      },
+      "lower": {
+        "name": "Lower light"
+      }
+    },
+    "number": {
+      "color_temperature": {
+        "name": "Shared color temperature"
+      },
+      "delay_minutes": {
+        "name": "Switch-off delay"
+      }
+    },
+    "select": {
+      "scene": {
+        "name": "Scene",
+        "state": {
+          "free": "Manual",
+          "reading": "Reading",
+          "screen_reading": "Screen reading",
+          "focus": "Focus",
+          "drawing": "Drawing",
+          "story_time": "Story time"
+        }
+      }
+    },
+    "switch": {
+      "seat_enabled": {
+        "name": "Seat sensing"
+      },
+      "key_sound": {
+        "name": "Key sounds"
+      },
+      "auto_brightness": {
+        "name": "Adaptive brightness"
+      },
+      "daylight": {
+        "name": "Daylight mode"
+      },
+      "night_enabled": {
+        "name": "Night light"
+      },
+      "delay_enabled": {
+        "name": "Delayed switch off"
+      }
+    },
+    "time": {
+      "night_start": {
+        "name": "Night light start"
+      },
+      "night_end": {
+        "name": "Night light end"
+      }
+    },
+    "sensor": {
+      "seat_distance": {
+        "name": "Seat-sensing distance"
+      },
+      "seat_hold_seconds": {
+        "name": "Seat-sensing hold time"
+      },
+      "fault_code": {
+        "name": "Fault code"
+      }
+    },
+    "binary_sensor": {
+      "light_sensor_fault": {
+        "name": "Light sensor fault"
+      },
+      "radar_fault": {
+        "name": "Radar fault"
+      }
+    }
+  },
+  "selector": {
+    "schedule_mode": {
+      "options": {
+        "window": "Time window",
+        "turn_on": "Turn on",
+        "turn_off": "Turn off"
+      }
+    },
+    "repeat": {
+      "options": {
+        "once": "Once",
+        "daily": "Daily",
+        "weekly": "Weekly"
+      }
+    },
+    "weekdays": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      }
+    }
+  },
+  "services": {
+    "apply_lighting": {
+      "name": "Apply lighting",
+      "description": "Apply both zones and the shared color temperature in a single operation.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        },
+        "upper_on": {
+          "name": "Upper light on",
+          "description": "Turn on the upper light."
+        },
+        "upper_brightness_pct": {
+          "name": "Upper brightness (%)",
+          "description": "From 1 to 100 when on, or 0 to 100 when off."
+        },
+        "lower_on": {
+          "name": "Lower light on",
+          "description": "Turn on the lower light."
+        },
+        "lower_brightness_pct": {
+          "name": "Lower brightness (%)",
+          "description": "From 1 to 100 when on, or 0 to 100 when off."
+        },
+        "color_temp_kelvin": {
+          "name": "Shared color temperature",
+          "description": "Kelvin value in 10 K steps."
+        }
+      }
+    },
+    "get_schedules": {
+      "name": "Read schedules",
+      "description": "Read the schedule slots stored on the lamp.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        }
+      }
+    },
+    "create_schedule": {
+      "name": "Create a schedule",
+      "description": "Create a new schedule in a free slot.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Enable this schedule on the lamp."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Choose an on time, an off time, or a time window."
+        },
+        "repeat": {
+          "name": "Repeat",
+          "description": "Choose once, daily, or selected weekdays."
+        },
+        "weekdays": {
+          "name": "Weekdays",
+          "description": "For a weekly schedule, select at least one day."
+        },
+        "start": {
+          "name": "Turn-on time",
+          "description": "Local time, used by turn-on and time window schedules."
+        },
+        "end": {
+          "name": "Turn-off time",
+          "description": "Local time, used by turn-off and time window schedules."
+        }
+      }
+    },
+    "update_schedule": {
+      "name": "Edit a schedule",
+      "description": "Update the selected schedule.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Use the ID returned by Read schedules."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Enable this schedule on the lamp."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Choose an on time, an off time, or a time window."
+        },
+        "repeat": {
+          "name": "Repeat",
+          "description": "Choose once, daily, or selected weekdays."
+        },
+        "weekdays": {
+          "name": "Weekdays",
+          "description": "For a weekly schedule, select at least one day."
+        },
+        "start": {
+          "name": "Turn-on time",
+          "description": "Local time, used by turn-on and time window schedules."
+        },
+        "end": {
+          "name": "Turn-off time",
+          "description": "Local time, used by turn-off and time window schedules."
+        }
+      }
+    },
+    "set_schedule_enabled": {
+      "name": "Enable or disable a schedule",
+      "description": "Change the enabled state of the selected schedule.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Use the ID returned by Read schedules."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Enable this schedule on the lamp."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Delete a schedule",
+      "description": "Delete the specified schedule ID.",
+      "fields": {
+        "device_id": {
+          "name": "Lamp",
+          "description": "Select the Laifen L1 Pro device."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Use the ID returned by Read schedules."
+        }
+      }
+    }
+  }
+}

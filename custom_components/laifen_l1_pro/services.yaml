@@ -1,0 +1,92 @@
+apply_lighting:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+    upper_on:
+      required: true
+      selector: {"boolean":{}}
+    upper_brightness_pct:
+      required: true
+      selector: {"number":{"min":0,"max":100,"step":1}}
+    lower_on:
+      required: true
+      selector: {"boolean":{}}
+    lower_brightness_pct:
+      required: true
+      selector: {"number":{"min":0,"max":100,"step":1}}
+    color_temp_kelvin:
+      required: true
+      selector: {"number":{"min":2900,"max":5700,"step":10,"mode":"box","unit_of_measurement":"K"}}
+
+get_schedules:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+
+create_schedule:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+    enabled:
+      required: true
+      selector: {"boolean":{}}
+    mode:
+      required: true
+      selector: {"select":{"options":["window","turn_on","turn_off"],"translation_key":"schedule_mode"}}
+    repeat:
+      required: true
+      selector: {"select":{"options":["once","daily","weekly"],"translation_key":"repeat"}}
+    weekdays:
+      selector: {"select":{"options":["mon","tue","wed","thu","fri","sat","sun"],"multiple":true,"translation_key":"weekdays"}}
+    start:
+      selector: {"time":{}}
+    end:
+      selector: {"time":{}}
+
+update_schedule:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+    schedule_id:
+      required: true
+      selector: {"number":{"min":1,"max":5,"step":1,"mode":"box"}}
+    enabled:
+      required: true
+      selector: {"boolean":{}}
+    mode:
+      required: true
+      selector: {"select":{"options":["window","turn_on","turn_off"],"translation_key":"schedule_mode"}}
+    repeat:
+      required: true
+      selector: {"select":{"options":["once","daily","weekly"],"translation_key":"repeat"}}
+    weekdays:
+      selector: {"select":{"options":["mon","tue","wed","thu","fri","sat","sun"],"multiple":true,"translation_key":"weekdays"}}
+    start:
+      selector: {"time":{}}
+    end:
+      selector: {"time":{}}
+
+set_schedule_enabled:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+    schedule_id:
+      required: true
+      selector: {"number":{"min":1,"max":5,"step":1,"mode":"box"}}
+    enabled:
+      required: true
+      selector: {"boolean":{}}
+
+delete_schedule:
+  fields:
+    device_id:
+      required: true
+      selector: {"device":{"filter":{"integration":"laifen_l1_pro"}}}
+    schedule_id:
+      required: true
+      selector: {"number":{"min":1,"max":5,"step":1,"mode":"box"}}
