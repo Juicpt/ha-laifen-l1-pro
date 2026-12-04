@@ -1,0 +1,90 @@
+views:
+  - title: 灯光
+    path: lights
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: tile
+            entity: light.laifen_example_master
+            tap_action:
+              action: toggle
+            icon_tap_action:
+              action: toggle
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: select.laifen_example_scene
+            features:
+              - type: select-options
+                style: dropdown
+            grid_options:
+              columns: 12
+      - type: grid
+        cards:
+          - type: tile
+            entity: light.laifen_example_upper
+            tap_action:
+              action: more-info
+            icon_tap_action:
+              action: toggle
+            features:
+              - type: light-brightness
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: light.laifen_example_lower
+            tap_action:
+              action: more-info
+            icon_tap_action:
+              action: toggle
+            features:
+              - type: light-brightness
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: number.laifen_example_color_temperature
+            features:
+              - type: numeric-input
+                style: slider
+            grid_options:
+              columns: 12
+  - title: 设置
+    path: settings
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: entities
+            title: 延时关闭
+            show_header_toggle: false
+            entities:
+              - switch.laifen_example_delay_enabled
+              - number.laifen_example_delay_minutes
+          - type: entities
+            title: 智能夜灯
+            show_header_toggle: false
+            entities:
+              - switch.laifen_example_night_enabled
+              - time.laifen_example_night_start
+              - time.laifen_example_night_end
+      - type: grid
+        cards:
+          - type: entities
+            title: 感应与自适应
+            show_header_toggle: false
+            entities:
+              - switch.laifen_example_seat_enabled
+              - type: section
+                label: 先开启整灯和入座感应
+              - select.laifen_example_seat_distance
+              - number.laifen_example_seat_hold_seconds
+              - switch.laifen_example_auto_brightness
+              - switch.laifen_example_daylight
+          - type: entities
+            title: 设备偏好
+            show_header_toggle: false
+            entities:
+              - switch.laifen_example_key_sound
