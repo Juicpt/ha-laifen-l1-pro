@@ -13,6 +13,7 @@ MANIFEST = Path("custom_components/laifen_l1_pro/manifest.json")
 CHANGELOG = Path("CHANGELOG.md")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 RELEASE_HEADING = re.compile(r"^## ([^\n]+)$", re.MULTILINE)
+CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 class ReleaseError(Exception):
@@ -39,8 +40,27 @@ def read_manifest(root: Path) -> dict:
     return manifest
 
 
+def release_headings(changelog: str) -> list[re.Match[str]]:
+    """Find Markdown release headings outside fenced examples."""
+    headings = []
+    fence = ""
+    offset = 0
+    for line in changelog.splitlines(keepends=True):
+        if marker := CODE_FENCE.match(line):
+            delimiter, info = marker.groups()
+            if fence:
+                if delimiter.startswith(fence) and not info.strip():
+                    fence = ""
+            elif delimiter.startswith("~") or "`" not in info:
+                fence = delimiter
+        elif not fence and (heading := RELEASE_HEADING.match(changelog, offset)):
+            headings.append(heading)
+        offset += len(line)
+    return headings
+
+
 def version_section(changelog: str, tag: str) -> str | None:
-    headings = list(RELEASE_HEADING.finditer(changelog))
+    headings = release_headings(changelog)
     matches = [index for index, heading in enumerate(headings) if heading.group(1) == tag]
     if not matches:
         return None
@@ -118,9 +138,9 @@ def prepare(root: Path, version: str, previous_tag: str) -> None:
     if notes is None:
         draft = generate_draft(root, tag, previous_tag)
         notes = version_section(draft, tag)
-        if notes is None or len(RELEASE_HEADING.findall(draft)) != 1:
+        if notes is None or len(release_headings(draft)) != 1:
             raise ReleaseError(f"git-cliff did not produce one release section for {tag}")
-        first_release = RELEASE_HEADING.search(changelog)
+        first_release = next(iter(release_headings(changelog)), None)
         offset = first_release.start() if first_release else len(changelog)
         intro = changelog[:offset].rstrip()
         history = changelog[offset:]

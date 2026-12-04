@@ -84,6 +84,7 @@
 
 - [x] 在 `validate.yml` 加 `workflow_call`，保留分支推送、PR 和手动校验，将标签发布校验交由新工作流调用。复用现有 HACS 与 Hassfest job。用 `uv` 选择 Python `3.14.10` 执行 `python -m compileall -q custom_components/laifen_l1_pro` 和版本脚本测试。目标 HA 版本变更时同步核对其 `.python-version` 与 `requires-python`。 [GitHub 可复用工作流](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub Actions 中使用 uv](https://docs.astral.sh/uv/guides/integration/github/)
 - [x] 新增 `release.yml`，监听 `push.tags: ['v*']`，以 `github.event.created` 为入口条件，按标签设置并发组。校验 job checkout 触发提交，通过环境变量接收标签名称，以 `check` 检查标签、版本和日志，并确认打标提交已进入 `main`。下一 job 调用 `validate.yml`，发布 job 依赖上述两项成功。
+- [x] 标签验证时将检出提交的 SHA 传给 HACS Action 的 `REPOSITORY_REF`，让 HACS 通过 GitHub API 读取同一个提交。 [HACS Action 上游实现](https://github.com/hacs/integration/blob/main/action/action.py#L119-L140)
 - [x] 发布 job 在触发提交上重新生成正文文件，并核对远端标签仍指向该提交。只给此 job `contents: write`，使用 GitHub Actions 内置令牌。发布脚本通过 GitHub Releases API 查询同一标签，已有正式 Release 且正文一致时输出链接，遇到草稿、预发布或正文冲突时报告原因。确认可以发布后由脚本调用 GitHub CLI 创建 Release。 [GitHub Actions 内置令牌](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token) · [Releases API](https://docs.github.com/en/rest/releases/releases#list-releases)
 - [x] 用 actionlint 校验工作流。用本地裸 Git 仓库和模拟 GitHub API 演练正确标签、版本不匹配、同标签重跑、冲突记录和远端标签改指。
 - [ ] 在 GitHub 测试仓库验证标签事件、HACS 与 Hassfest 失败时的 job 依赖，以及 GitHub API 实际创建和重跑结果。
@@ -99,4 +100,4 @@
 
 ## 本地验收记录
 
-Python 3.14.10 编译和 13 项发布测试通过。实际 git-cliff 2.14.2 在临时仓库生成了指定范围的说明，涵盖约定式提交和旧式提交。两份工作流通过 actionlint。根据本轮授权范围，GitHub 端演练及正式发布验收留待后续。
+Python 3.14.10 编译和 15 项发布测试通过，包含日志代码块的回归。实际 git-cliff 2.14.2 在临时仓库生成了指定范围的说明，涵盖约定式提交和旧式提交。两份工作流通过 actionlint，本地核对了标签验证使用的 HACS 提交引用。根据本轮授权范围，GitHub 端演练及正式发布验收留待后续。

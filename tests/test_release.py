@@ -101,6 +101,16 @@ class PrepareTest(ReleaseFixture):
         with self.assertRaisesRegex(release.ReleaseError, "already exists"):
             release.prepare(self.root, "0.1.2", "v0.1.1")
 
+    @patch.object(release, "generate_draft", return_value=NEW_SECTION)
+    def test_prepares_after_an_intro_that_contains_a_fenced_heading(self, draft):
+        intro = "# 变更日志\n\n```text\n## v0.1.2\n```\n\n"
+        self.changelog.write_text(intro + HISTORY.split("\n\n", 1)[1], encoding="utf-8")
+
+        release.prepare(self.root, "0.1.2", "v0.1.1")
+
+        self.assertTrue(self.changelog.read_text(encoding="utf-8").startswith(intro + NEW_SECTION))
+        draft.assert_called_once()
+
 
 class CheckTest(ReleaseFixture):
     def setUp(self):
@@ -118,6 +128,17 @@ class CheckTest(ReleaseFixture):
     def test_tag_must_match_manifest_version(self):
         with self.assertRaisesRegex(release.ReleaseError, "manifest version"):
             release.release_notes(self.root, "v0.1.3")
+
+    def test_code_fences_do_not_end_a_release_or_count_as_a_duplicate(self):
+        notes = (
+            "### 兼容与迁移\n\n"
+            "````yaml\n## Example comment\n```\n## v0.1.2\n````\n\n"
+            "~~~text\n## More examples\n~~~\n\n- Keep this change in the release.\n"
+        )
+        self.changelog.write_text("# 变更日志\n\n## v0.1.2\n\n" + notes + "\n## v0.1.1\n\n- Older\n",
+                                  encoding="utf-8")
+
+        self.assertEqual(release.release_notes(self.root, "v0.1.2"), notes)
 
     def test_tag_must_use_stable_version_format(self):
         for tag in ("0.1.2", "v00.1.2", "v0.1.2-rc.1"):

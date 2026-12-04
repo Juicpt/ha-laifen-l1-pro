@@ -33,6 +33,14 @@ jobs:
   hacs:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        id: checked_out
+        if: github.ref_type == 'tag'
+      - name: Select the checked-out commit for HACS
+        if: github.ref_type == 'tag'
+        env:
+          SOURCE_COMMIT: ${{ steps.checked_out.outputs.commit }}
+        run: echo "REPOSITORY_REF=$SOURCE_COMMIT" >> "$GITHUB_ENV"
       - uses: hacs/action@main
         with:
           category: integration
