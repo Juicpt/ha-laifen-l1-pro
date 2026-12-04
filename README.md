@@ -27,6 +27,8 @@
 
 [日常看板使用指南](docs/daily-dashboard.md)
 
+[变更日志](CHANGELOG.md)
+
 ## 场景和定时
 
 使用「开发者工具 → 动作」或自动化编辑器选择灯具。以下服务的 `device_id` 由 HA 的设备选择器填写。

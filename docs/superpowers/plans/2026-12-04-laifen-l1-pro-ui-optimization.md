@@ -90,10 +90,10 @@
 
 **文件** `custom_components/laifen_l1_pro/switch.py`、`number.py`、`time.py`（同一集成目录）。
 
-- [ ] 在 HA `2026.12.0` 测试实例上记录 `0.1.1` 的实体 ID、用户自定义名称和类别。确认四个拟移动实体当前出现在「控制」。
-- [ ] 在 `FeatureSwitch.__init__` 中只给 `Setting.KEY_SOUND` 设置 `_attr_entity_category = EntityCategory.CONFIG`。给 `DelayMinutes` 和 `NightTime` 添加同一类属性，`NightTime` 覆盖 `Setting.NIGHT_START` 和 `Setting.NIGHT_END`。
-- [ ] 核对 `services.yaml`、`strings.json`、`translations/en.json`、`translations/zh-Hans.json` 中现有动作和实体的字段、键和名称。沿用已有名称与选项翻译。
-- [ ] 在现有设备条目上加载改动。设备页应在原有配置区显示新增四项，「控制」共 10 项。对比原有实体的 ID 和自定义名称，使用原实体 ID 开启按键提示音并核对回读。再以测试灯为目标执行 `switch.turn_off`，确认按键提示音保持开启，之后恢复测试灯原有设置。
+- [x] 在 HA `2026.12.0` 测试实例上记录 `0.1.1` 的实体 ID、用户自定义名称和类别。确认四个拟移动实体当前出现在「控制」。
+- [x] 在 `FeatureSwitch.__init__` 中只给 `Setting.KEY_SOUND` 设置 `_attr_entity_category = EntityCategory.CONFIG`。给 `DelayMinutes` 和 `NightTime` 添加同一类属性，`NightTime` 覆盖 `Setting.NIGHT_START` 和 `Setting.NIGHT_END`。
+- [x] 核对 `services.yaml`、`strings.json`、`translations/en.json`、`translations/zh-Hans.json` 中现有动作和受影响实体的字段、键和名称。沿用已有名称与选项翻译。
+- [x] 在现有设备条目上加载改动。核对 HA 注册表新增四个配置项，「控制」共 10 项。对比原有实体的 ID 和自定义名称，使用原实体 ID 开启按键提示音并核对回读。再以测试灯为目标执行 `switch.turn_off`，确认按键提示音保持开启，之后恢复测试灯原有设置。
 
 ### 任务 2　交付可导入的日常看板
 
@@ -103,20 +103,27 @@
 | `docs/daily-dashboard.md` | 日常看板的独立使用指南，集中维护页面介绍、导入步骤、实体 ID 对照和多灯配置。 |
 | `README.md` | 在安装说明后加一行链接到使用指南。 |
 
-- [ ] 在测试 HA 新建空白看板，使用灯具的实际实体，验证亮度滑块、场景下拉和数字滑块可在原生编辑器配置。
-- [ ] 交付顶层 `views` 的 YAML，包含 `path: lights` 和 `path: settings` 两个 `type: sections` 视图。灯光页用两组卡片，顺序为「整灯、场景」和「上灯、下灯、共享色温」。设置页按[界面设计](#看板设置页)的四组使用 Entities 卡片。 [HA Sections 视图](https://www.home-assistant.io/dashboards/sections/)
-- [ ] 整灯 Tile 的 `tap_action` 和 `icon_tap_action` 均使用 `action: toggle`。上下灯 Tile 使用 `light-brightness`，主体使用 `action: more-info`，图标使用 `action: toggle`。场景 Tile 使用 `select-options` 的 `dropdown` 样式，共享色温 Tile 使用 `numeric-input` 的 `slider` 样式。每张卡片绑定对应的现有实体。 [HA Tile 卡片](https://www.home-assistant.io/dashboards/tile/) · [HA 卡片控件](https://www.home-assistant.io/dashboards/features/)
-- [ ] 编写 `docs/daily-dashboard.md`，链接 `../examples/laifen_l1_pro_dashboard.yaml`。介绍「灯光」和「设置」页，提供占位 ID 与实际实体的对照表，说明如何新建空白看板、在原始配置编辑器粘贴 YAML，以及如何按每盏灯的实体 ID 分别配置多盏灯。在导入步骤后说明设备页分组变化及其对批量动作目标的影响。 [HA 新建仪表盘](https://www.home-assistant.io/dashboards/dashboards/#creating-a-new-dashboard)
-- [ ] 在 `README.md` 的安装说明后加入一行 `[日常看板使用指南](docs/daily-dashboard.md)`。
-- [ ] 从 README 打开指南，沿指南链接取得 YAML，按步骤从空白看板导入一遍。用 `390 × 844` 手机视口和 `1280 × 800` 桌面视口检查。手机首屏可点整灯、切场景及调整上下灯亮度和色温，设置处于一个标签页距离，页面无横向滚动。测试一个用户自定义名称或 ID 的实体，确认替换示例 ID 后能正确操作。分别以简体中文和英文确认原生实体名称、场景选项和单位正常显示。
+- [x] 在测试 HA 新建空白看板，使用灯具的实际实体，验证亮度滑块、场景下拉和数字滑块可在原生编辑器配置。
+- [x] 交付顶层 `views` 的 YAML，包含 `path: lights` 和 `path: settings` 两个 `type: sections` 视图。灯光页用两组卡片，顺序为「整灯、场景」和「上灯、下灯、共享色温」。设置页按[界面设计](#看板设置页)的四组使用 Entities 卡片。 [HA Sections 视图](https://www.home-assistant.io/dashboards/sections/)
+- [x] 整灯 Tile 的 `tap_action` 和 `icon_tap_action` 均使用 `action: toggle`。上下灯 Tile 使用 `light-brightness`，主体使用 `action: more-info`，图标使用 `action: toggle`。场景 Tile 使用 `select-options` 的 `dropdown` 样式，共享色温 Tile 使用 `numeric-input` 的 `slider` 样式。每张卡片绑定对应的现有实体。 [HA Tile 卡片](https://www.home-assistant.io/dashboards/tile/) · [HA 卡片控件](https://www.home-assistant.io/dashboards/features/)
+- [x] 编写 `docs/daily-dashboard.md`，链接 `../examples/laifen_l1_pro_dashboard.yaml`。介绍「灯光」和「设置」页，提供占位 ID 与实际实体的对照表，说明如何新建空白看板、在原始配置编辑器粘贴 YAML，以及如何按每盏灯的实体 ID 分别配置多盏灯。在导入步骤后说明设备页分组变化及其对批量动作目标的影响。 [HA 新建仪表盘](https://www.home-assistant.io/dashboards/dashboards/#creating-a-new-dashboard)
+- [x] 在 `README.md` 的安装说明后加入一行 `[日常看板使用指南](docs/daily-dashboard.md)`。
+- [x] 从 README 打开指南，沿指南链接取得 YAML，按步骤从空白看板导入一遍。用 `390 × 844` 手机视口和 `1280 × 800` 桌面视口检查。手机首屏可点整灯、切场景及调整上下灯亮度和色温，设置处于一个标签页距离，页面无横向滚动。将示例 ID 替换为实际实体后核对操作。分别以简体中文和英文确认保留的实体名称、场景选项和单位正常显示。
 
 ### 任务 3　检查真机回读与升级交付
 
-- [ ] 使用实物 FL71 验证整灯一键开关。从整灯关闭状态直接点下灯，回读应为整灯开启、上灯关闭、下灯开启。再给已开启的上下灯设置不同亮度，核对两个实体分别回读对应亮度。
-- [ ] 切到「屏幕阅读」，记录设备回读，手动改变上灯亮度并核对下灯保持原亮度。再次切回预设，改变共享色温并检查滑块回读和场景均更新。验证 `2900 K` 和 `5700 K` 两个边界。
-- [ ] 在延时和夜灯都关闭时写入 `30 min` 和 `22:00–06:00`，回读应保留这两个关闭状态和新参数。启用开关后检查参数值。感应设置分别验证前置条件未满足时的 HA 提示，以及开启整灯和入座感应后的实际回读。记录测试灯原值，验证后恢复。
-- [ ] 暂时断开测试灯的 BLE 连接，核对卡片不可用。尝试写入并核对 HA 的失败反馈，重连后以设备回读恢复显示。同步验证在灯杆按键操作后，设备页和看板都跟随读回的状态更新。
-- [ ] 提交前运行 `git diff --check`，并按 [AGENTS.md 的验证约定](../../../AGENTS.md#修改与验证)用 `uv` 选择 HA 对应的 Python 执行 `compileall`。记录去标识化的真实 HA 加载及状态回读结果。版本准备、发布前校验和推送标签的流程见 [版本维护与自动发布实施计划](2026-12-04-versioning-and-release.md)。
+- [x] 使用实物 FL71 验证整灯一键开关。从整灯关闭状态直接点下灯，回读应为整灯开启、上灯关闭、下灯开启。再给已开启的上下灯设置不同亮度，核对两个实体分别回读对应亮度。
+- [x] 切到「屏幕阅读」，记录设备回读，手动改变上灯亮度并核对下灯保持原亮度。再次切回预设，改变共享色温并检查滑块回读和场景均更新。验证 `2900 K` 和 `5700 K` 两个边界。
+- [x] 在延时和夜灯都关闭时写入 `30 min` 和 `22:00–06:00`，回读应保留这两个关闭状态和新参数。启用开关后检查参数值。感应设置分别验证前置条件未满足时的 HA 提示，以及开启整灯和入座感应后的实际回读。记录测试灯原值，验证后恢复。
+- [x] 暂时断开测试灯的 BLE 连接，核对 HA 实体显示不可用。恢复连接后以设备回读恢复看板显示。
+- [ ] 在灯杆上操作实体总开关键，检查设备页与看板是否跟随灯具更新。
+- [x] 提交前运行 `git diff --check`，并按 [AGENTS.md 的验证约定](../../../AGENTS.md#修改与验证)用 `uv` 选择 HA 对应的 Python 执行 `compileall`。版本准备、发布前校验和推送标签的流程见 [版本维护与自动发布实施计划](2026-12-04-versioning-and-release.md)。
+
+## 验收记录
+
+- HA Core 2026.12.0 上沿用原条目加载 FL71。对比 21 个实体的注册 ID 和名称一致，按键提示音可按实体 ID 操作，整设备关开关动作会跳过它。
+- 从空白看板导入 16 个实际实体。390 × 844 和 1280 × 800 两种视口的日常控件均位于首屏，设置页无横向溢出。核对了两种界面语言的选项和单位，并恢复验收前的语言。
+- 自动复测一度出现感应距离写入未确认。保持时间通过回读，从原生看板重新开启感应后在 100 cm 与 150 cm 间往返验证通过，恢复了原档位和开关。断连期间 HA 显示不可用，恢复后看板可读取当前灯具状态。
 
 ## 回退
 

@@ -74,23 +74,29 @@
 
 ### 任务 1　维护版本号与日志
 
-- [ ] 补录根目录 `CHANGELOG.md` 的两个历史版本。用 `cliff.toml` 生成 `## vX.Y.Z` 小节，映射 `feat`/`Add`、`fix`/`Fix`、`docs` 到对应分组，并保留其他普通提交供审阅。 [git-cliff 配置](https://git-cliff.org/docs/configuration/git/) · [git-cliff 生成指定范围日志](https://git-cliff.org/docs/usage/examples/)
-- [ ] 在 `tests/test_release.py` 写回归用例。用临时目录里的版本文件和模拟的 git-cliff 输出，覆盖旧版本保留、同版本重跑及一侧写入后重试。校验用例覆盖正确输出、错误版本、`v0.1.20` 与 `v0.1.2` 的区分，以及缺失、重复和空白日志。
-- [ ] 在 `scripts/release.py` 提供 `prepare VERSION --since PREVIOUS_TAG`。校验上一正式标签可从 `HEAD` 到达，目标版本高于上一正式版本、至少等于当前 `manifest.version`，并且目标标签尚未创建。用 `--tag-pattern` 精确匹配上一正式标签，配合 `--unreleased --tag vVERSION --strip all` 生成草稿，让历史范围以选定的正式标签为准。草稿生成并校验后更新 `manifest.json` 的 `version`，在 `CHANGELOG.md` 头部插入新小节。同一版本重跑时沿用已审阅的小节，并补齐中断时欠缺的文件更新。 [git-cliff 参数](https://git-cliff.org/docs/usage/args/)
-- [ ] 提供 `check --tag TAG --notes-file PATH`。校验标签是无前导零的 `vX.Y.Z`，并匹配当前 checkout 的 `manifest.version`。按完整标题取唯一小节，读取至下一个二级标题，将非空正文写为 UTF-8 文件。版本不匹配、日志缺失、重复或空白时返回非零并指出问题。
-- [ ] 运行 `python -m unittest discover -s tests -p test_release.py`。另在临时 Git 仓库用真实 git-cliff 从 `v0.1.1` 准备 `0.1.2`，确认普通提交和结构化提交均进入草稿，范围与选定的正式版本一致。
+- [x] 补录根目录 `CHANGELOG.md` 的两个历史版本。用 `cliff.toml` 生成 `## vX.Y.Z` 小节，映射 `feat`/`Add`、`fix`/`Fix`、`docs` 到对应分组，并保留其他普通提交供审阅。 [git-cliff 配置](https://git-cliff.org/docs/configuration/git/) · [git-cliff 生成指定范围日志](https://git-cliff.org/docs/usage/examples/)
+- [x] 在 `tests/test_release.py` 写回归用例。用临时目录里的版本文件和模拟的 git-cliff 输出，覆盖旧版本保留、同版本重跑及一侧写入后重试。校验用例覆盖正确输出、错误版本、`v0.1.20` 与 `v0.1.2` 的区分，以及缺失、重复和空白日志。
+- [x] 在 `scripts/release.py` 提供 `prepare VERSION --since PREVIOUS_TAG`。校验上一正式标签可从 `HEAD` 到达，目标版本高于上一正式版本、至少等于当前 `manifest.version`，并且目标标签尚未创建。用 `--tag-pattern` 精确匹配上一正式标签，配合 `--unreleased --tag vVERSION --strip all` 生成草稿，让历史范围以选定的正式标签为准。草稿生成并校验后更新 `manifest.json` 的 `version`，在 `CHANGELOG.md` 头部插入新小节。同一版本重跑时沿用已审阅的小节，并补齐中断时欠缺的文件更新。 [git-cliff 参数](https://git-cliff.org/docs/usage/args/)
+- [x] 提供 `check --tag TAG --notes-file PATH`。校验标签是无前导零的 `vX.Y.Z`，并匹配当前 checkout 的 `manifest.version`。按完整标题取唯一小节，读取至下一个二级标题，将非空正文写为 UTF-8 文件。版本不匹配、日志缺失、重复或空白时返回非零并指出问题。
+- [x] 运行 `python -m unittest discover -s tests -p test_release.py`。另在临时 Git 仓库用真实 git-cliff 从 `v0.1.1` 准备一个后续版本，确认普通提交和结构化提交均进入草稿，范围与选定的正式版本一致。
 
 ### 任务 2　推送标签自动创建 GitHub Release
 
-- [ ] 在 `validate.yml` 加 `workflow_call`，保留分支推送、PR 和手动校验，将标签发布校验交由新工作流调用。复用现有 HACS 与 Hassfest job。用 `uv` 选择 Python `3.14.10` 执行 `python -m compileall -q custom_components/laifen_l1_pro` 和版本脚本测试。目标 HA 版本变更时同步核对其 `.python-version` 与 `requires-python`。 [GitHub 可复用工作流](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub Actions 中使用 uv](https://docs.astral.sh/uv/guides/integration/github/)
-- [ ] 新增 `release.yml`，监听 `push.tags: ['v*']`，以 `github.event.created` 为入口条件，按标签设置并发组。校验 job checkout 触发提交，通过环境变量接收标签名称，以 `check` 检查标签、版本和日志，并确认打标提交已进入 `main`。下一 job 调用 `validate.yml`，发布 job 依赖上述两项成功。
-- [ ] 发布 job 在触发提交上重新生成正文文件，并核对远端标签仍指向该提交。只给此 job `contents: write`，使用 GitHub Actions 内置令牌。先通过 GitHub Releases API 查询同一标签，已有正式 Release 且正文一致时输出链接，遇到草稿、预发布或正文冲突时报告原因。确认可以发布后执行 `gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$RELEASE_NOTES"`。 [GitHub Actions 内置令牌](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token) · [Releases API](https://docs.github.com/en/rest/releases/releases#list-releases)
-- [ ] 在测试仓库演练分支推送、正确标签、版本不匹配、故意失败的验证和重跑。验收一个标签只出现一条正式 Release，正文与该标签的日志小节一致。模拟远端标签被改指的情形，确认发布 job 终止。
+- [x] 在 `validate.yml` 加 `workflow_call`，保留分支推送、PR 和手动校验，将标签发布校验交由新工作流调用。复用现有 HACS 与 Hassfest job。用 `uv` 选择 Python `3.14.10` 执行 `python -m compileall -q custom_components/laifen_l1_pro` 和版本脚本测试。目标 HA 版本变更时同步核对其 `.python-version` 与 `requires-python`。 [GitHub 可复用工作流](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub Actions 中使用 uv](https://docs.astral.sh/uv/guides/integration/github/)
+- [x] 新增 `release.yml`，监听 `push.tags: ['v*']`，以 `github.event.created` 为入口条件，按标签设置并发组。校验 job checkout 触发提交，通过环境变量接收标签名称，以 `check` 检查标签、版本和日志，并确认打标提交已进入 `main`。下一 job 调用 `validate.yml`，发布 job 依赖上述两项成功。
+- [x] 发布 job 在触发提交上重新生成正文文件，并核对远端标签仍指向该提交。只给此 job `contents: write`，使用 GitHub Actions 内置令牌。发布脚本通过 GitHub Releases API 查询同一标签，已有正式 Release 且正文一致时输出链接，遇到草稿、预发布或正文冲突时报告原因。确认可以发布后由脚本调用 GitHub CLI 创建 Release。 [GitHub Actions 内置令牌](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token) · [Releases API](https://docs.github.com/en/rest/releases/releases#list-releases)
+- [x] 用 actionlint 校验工作流。用本地裸 Git 仓库和模拟 GitHub API 演练正确标签、版本不匹配、同标签重跑、冲突记录和远端标签改指。
+- [ ] 在 GitHub 测试仓库验证标签事件、HACS 与 Hassfest 失败时的 job 依赖，以及 GitHub API 实际创建和重跑结果。
 
 ### 任务 3　维护者指南与首次升级验收
 
-- [ ] 在 `docs/releasing.md` 记录工具版本、补丁/次版本选择、日志审阅和真机检查。以 `python scripts/release.py prepare 0.1.2 --since v0.1.1` 为准备示例，合入主分支后以 `git tag -a v0.1.2 -m v0.1.2 <已审阅的提交>` 和 `git push origin refs/tags/v0.1.2` 为发布示例。
-- [ ] 记录两类恢复操作。暂态失败在 Actions 重跑原标签的工作流。标签指向错误提交时，从上一正式发布重新准备，把尚未发布的日志归入新版本，再推送新标签。修复已发布版本时递增补丁版本。
-- [ ] 测试仓库验证通过后，核对 `AGENTS.md` 的发布条款。按实际工作流更新长期约定，并链接 `docs/releasing.md`。
-- [ ] 在 README 加一行 `[变更日志](CHANGELOG.md)`。通过 README 能进入日志，维护者从 `docs/releasing.md` 可走完准备、校验和发布步骤。
-- [ ] 提交前运行 `git diff --check` 和对应验证命令。首次正式推送由获授权维护者选择版本并执行。发布后核对 GitHub Release、Marketplace 与 HACS 的版本和说明，并在 HA `2026.12.0` 测试实例从旧版升级，确认集成载入和状态回读正常。
+- [x] 在 `docs/releasing.md` 记录工具版本、补丁和次版本选择、日志审阅、打标命令及真机检查。
+- [x] 记录两类恢复操作。暂态失败在 Actions 重跑原标签的工作流。标签指向错误提交时，从上一正式发布重新准备，把尚未发布的日志归入新版本，再推送新标签。修复已发布版本时递增补丁版本。
+- [x] 核对 `AGENTS.md` 的发布条款。按实际工作流更新长期约定，并链接 `docs/releasing.md`。
+- [x] 在 README 加一行 `[变更日志](CHANGELOG.md)`。通过 README 能进入日志，维护者从 `docs/releasing.md` 可走完准备、校验和发布步骤。
+- [x] 提交前运行 `git diff --check` 和对应验证命令。
+- [ ] 正式推送由获授权维护者选择版本并执行。发布后核对 GitHub Release、Marketplace 与 HACS 的版本和说明，并在 HA `2026.12.0` 测试实例从旧版升级，确认集成载入和状态回读正常。
+
+## 本地验收记录
+
+Python 3.14.10 编译和 13 项发布测试通过。实际 git-cliff 2.14.2 在临时仓库生成了指定范围的说明，涵盖约定式提交和旧式提交。两份工作流通过 actionlint。根据本轮授权范围，GitHub 端演练及正式发布验收留待后续。
