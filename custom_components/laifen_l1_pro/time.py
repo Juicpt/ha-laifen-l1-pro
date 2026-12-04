@@ -1,5 +1,6 @@
 """Start and end of the lamp's local night-light window."""
 from homeassistant.components.time import TimeEntity
+from homeassistant.helpers.entity import EntityCategory
 
 from .coordinator import Setting
 from .entity import LaifenEntity, run_command
@@ -11,6 +12,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class NightTime(LaifenEntity, TimeEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+
     def __init__(self, controller, setting):
         super().__init__(controller, setting.value)
         self.setting = setting

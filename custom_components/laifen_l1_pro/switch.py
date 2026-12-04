@@ -1,5 +1,6 @@
 """Six independently confirmed lamp feature switches."""
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.helpers.entity import EntityCategory
 
 from .coordinator import Setting
 from .entity import LaifenEntity, run_command
@@ -19,6 +20,8 @@ class FeatureSwitch(LaifenEntity, SwitchEntity):
     def __init__(self, controller, setting):
         super().__init__(controller, setting.value)
         self.setting = setting
+        if setting is Setting.KEY_SOUND:
+            self._attr_entity_category = EntityCategory.CONFIG
 
     @property
     def is_on(self):

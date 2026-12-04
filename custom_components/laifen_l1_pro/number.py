@@ -33,6 +33,7 @@ class ColorTemperature(LaifenEntity, NumberEntity):
 
 
 class DelayMinutes(LaifenEntity, NumberEntity):
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_native_min_value = p.MIN_DELAY
     _attr_native_max_value = p.MAX_DELAY
     _attr_native_step = 1
