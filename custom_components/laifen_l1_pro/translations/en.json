@@ -26,7 +26,25 @@
       "already_in_progress": "A configuration flow is already in progress."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Bluetooth connection",
+        "data": {
+          "on_demand": "Connect on demand"
+        },
+        "data_description": {
+          "on_demand": "Release Bluetooth after each operation. To see changes made outside Home Assistant, use Refresh lamp state."
+        }
+      }
+    }
+  },
   "entity": {
+    "button": {
+      "refresh_status": {
+        "name": "Refresh lamp state"
+      }
+    },
     "light": {
       "master": {
         "name": "All lights"

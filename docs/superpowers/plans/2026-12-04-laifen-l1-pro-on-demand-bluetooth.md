@@ -9,5 +9,5 @@
 ## 分阶段提交
 
 - [x] `feat(bluetooth): release FL71 links after on-demand transactions`。在现有 `LampClient` 事务锁内释放连接，保留已确认快照。用实际协议帧测试并发事务、失败后的快照以及持续连接的主动通知。
-- [ ] `feat(ha): add on-demand Bluetooth mode and status refresh`。通过 HA 选项流程切换模式，关闭按需模式下的后台重连。启动读取超时时从已有设备登记恢复身份，使刷新按钮可用。灯光和功能开关的切换动作以连接后新读到的状态为准。更新英文、简体中文和使用说明。 [HA 选项流程](https://contributors.home-assistant.io/core/integrations/options-flow/)
+- [x] `feat(ha): add on-demand Bluetooth mode and status refresh`。通过 HA 选项流程切换模式，关闭按需模式下的后台重连。启动读取超时时从已有设备登记恢复身份，使刷新按钮可用。灯光和功能开关的切换动作以连接后新读到的状态为准。更新英文、简体中文和使用说明。 [HA 选项流程](https://contributors.home-assistant.io/core/integrations/options-flow/)
 - [ ] 用 HA 2026.12.0 对应的 Python 3.14.10 编译并运行全套测试。检查真实 HA 加载、原有实体 ID、短连操作回读和释放。徕芬 App 的并发与接管表现以真机实测为准。

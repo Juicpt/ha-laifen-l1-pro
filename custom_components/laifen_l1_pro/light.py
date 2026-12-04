@@ -1,8 +1,24 @@
 """Separate master power, upper dimmer, and lower dimmer."""
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS, ATTR_WHITE, ColorMode, LightEntity,
+    filter_turn_on_params, process_turn_on_params,
+)
 
 from .coordinator import Zone
 from .entity import LaifenEntity, run_command
+
+
+def _toggle_on_params(light, kwargs):
+    params = process_turn_on_params(light.hass, light, kwargs)
+    if params.get(ATTR_BRIGHTNESS) == 0 or params.get(ATTR_WHITE) == 0:
+        return None
+    return filter_turn_on_params(light, params)
+
+
+def _brightness_percent(value: int | None) -> int | None:
+    if value is None or value == 0:
+        return value
+    return max(1, round(100 * value / 255))
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -27,6 +43,11 @@ class MasterLight(LaifenEntity, LightEntity):
 
     async def async_turn_off(self, **kwargs):
         await run_command(self.controller.async_set_master(False))
+
+    async def async_toggle(self, **kwargs):
+        await run_command(self.controller.async_set_master(
+            None, allow_toggle_on=lambda: _toggle_on_params(self, kwargs) is not None,
+        ))
 
 
 class ZoneLight(LaifenEntity, LightEntity):
@@ -53,12 +74,18 @@ class ZoneLight(LaifenEntity, LightEntity):
         return None
 
     async def async_turn_on(self, **kwargs):
-        value = kwargs.get(ATTR_BRIGHTNESS)
-        if value == 0:
+        pct = _brightness_percent(kwargs.get(ATTR_BRIGHTNESS))
+        if pct == 0:
             await self.async_turn_off()
             return
-        pct = max(1, round(100 * value / 255)) if value is not None else None
         await run_command(self.controller.async_set_zone(self.zone, True, pct))
+
+    async def async_toggle(self, **kwargs):
+        def resolve_brightness():
+            params = _toggle_on_params(self, kwargs)
+            return _brightness_percent(params.get(ATTR_BRIGHTNESS)) if params is not None else 0
+
+        await run_command(self.controller.async_set_zone(self.zone, None, resolve_toggle_brightness=resolve_brightness))
 
     async def async_turn_off(self, **kwargs):
         await run_command(self.controller.async_set_zone(self.zone, False))

@@ -38,7 +38,7 @@ class UnsupportedLamp(LampError):
 @dataclass(frozen=True, slots=True)
 class LampIdentity:
     name: str
-    firmware: str
+    firmware: str | None
 
 
 class LampClient:

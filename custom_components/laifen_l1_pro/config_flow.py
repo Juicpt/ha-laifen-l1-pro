@@ -4,13 +4,14 @@ import re
 
 import probatio
 from homeassistant.components import bluetooth
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .adapter import create_client
 from .client import LampError, UnsupportedLamp
-from .const import DOMAIN, NAME_PREFIX
+from .const import CONF_ON_DEMAND, DOMAIN, NAME_PREFIX
 
 _LOGGER = logging.getLogger(__name__)
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
@@ -18,6 +19,11 @@ _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
 
 class LaifenConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> LaifenOptionsFlow:
+        return LaifenOptionsFlow()
 
     async def async_step_bluetooth(self, discovery_info) -> ConfigFlowResult:
         if not discovery_info.name.upper().startswith(NAME_PREFIX) or not discovery_info.connectable:
@@ -89,3 +95,17 @@ class LaifenConfigFlow(ConfigFlow, domain=DOMAIN):
         finally:
             await client.close()
         return self.async_create_entry(title=identity.name, data={CONF_ADDRESS: address}), ""
+
+
+class LaifenOptionsFlow(OptionsFlowWithReload):
+    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+
+        schema = probatio.Schema({
+            probatio.Required(
+                CONF_ON_DEMAND,
+                default=self.config_entry.options.get(CONF_ON_DEMAND, False),
+            ): bool,
+        })
+        return self.async_show_form(step_id="init", data_schema=schema)

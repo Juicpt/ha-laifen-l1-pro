@@ -6,27 +6,30 @@ from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from .adapter import create_client
-from .client import LampError
+from .client import LampError, LampIdentity, LampUnavailable
+from .const import CONF_ON_DEMAND, DOMAIN
 from .coordinator import LampCoordinator
 
 PLATFORMS = (
     Platform.LIGHT, Platform.NUMBER, Platform.SELECT, Platform.SWITCH,
-    Platform.TIME, Platform.SENSOR, Platform.BINARY_SENSOR,
+    Platform.TIME, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON,
 )
 
 
 @dataclass(slots=True)
 class LampRuntime:
     controller: LampCoordinator
-    task: asyncio.Task[None]
+    task: asyncio.Task[None] | None = None
 
     async def close(self):
-        self.task.cancel()
-        with suppress(asyncio.CancelledError):
-            await self.task
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
         await self.controller.client.close()
 
 
@@ -55,37 +58,47 @@ async def _maintain(controller, wake):
 
 
 async def setup_entry(hass, entry: LaifenEntry) -> bool:
-    controller = LampCoordinator(create_client(hass, entry.data[CONF_ADDRESS]), dt_util.now)
+    on_demand = entry.options.get(CONF_ON_DEMAND, False)
+    client = create_client(hass, entry.data[CONF_ADDRESS], disconnect_on_idle=on_demand)
+    controller = LampCoordinator(client, dt_util.now)
     try:
         await controller.initialize()
     except asyncio.CancelledError:
-        await controller.client.close()
+        await client.close()
         raise
     except LampError as err:
-        await controller.client.close()
-        raise ConfigEntryNotReady(str(err)) from err
+        await client.close()
+        if not on_demand or not isinstance(err, LampUnavailable):
+            raise ConfigEntryNotReady(str(err)) from err
+        # The phone may be connected during startup. Load the refresh button
+        # using the identity verified when this config entry was added.
+        device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, client.address)})
+        controller.identity = LampIdentity(
+            (device.name if device else None) or entry.title,
+            device.sw_version if device else None,
+        )
 
-    wake = asyncio.Event()
-    wake.set()
-
-    def state_changed():
-        if controller.state is None:
-            wake.set()
-
-    unsubscribe = controller.subscribe(state_changed)
-    task = hass.async_create_background_task(_maintain(controller, wake), "laifen_l1_pro_refresh")
-    entry.runtime_data = LampRuntime(controller, task)
+    entry.runtime_data = runtime = LampRuntime(controller)
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
-        unsubscribe()
-        await entry.runtime_data.close()
+        await runtime.close()
         raise
 
-    async def stop(_):
-        await entry.runtime_data.close()
+    if not on_demand:
+        wake = asyncio.Event()
+        wake.set()
 
-    entry.async_on_unload(unsubscribe)
+        def state_changed():
+            if controller.state is None:
+                wake.set()
+
+        entry.async_on_unload(controller.subscribe(state_changed))
+        runtime.task = hass.async_create_background_task(_maintain(controller, wake), "laifen_l1_pro_refresh")
+
+    async def stop(_):
+        await runtime.close()
+
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop))
     return True
 

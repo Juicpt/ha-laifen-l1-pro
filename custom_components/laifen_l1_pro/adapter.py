@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 from .client import LampClient, LampUnavailable
 
 
-def create_client(hass: HomeAssistant, address: str) -> LampClient:
+def create_client(hass: HomeAssistant, address: str, *, disconnect_on_idle: bool = False) -> LampClient:
     async def connect(disconnected):
         device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
         if device is None:
@@ -31,4 +31,4 @@ def create_client(hass: HomeAssistant, address: str) -> LampClient:
             disconnected_callback=disconnected,
         )
 
-    return LampClient(address, connect)
+    return LampClient(address, connect, disconnect_on_idle=disconnect_on_idle)

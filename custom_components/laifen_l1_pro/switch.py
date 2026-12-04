@@ -33,3 +33,6 @@ class FeatureSwitch(LaifenEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await run_command(self.controller.async_set_setting(self.setting, False))
+
+    async def async_toggle(self, **kwargs):
+        await run_command(self.controller.async_set_setting(self.setting, None))

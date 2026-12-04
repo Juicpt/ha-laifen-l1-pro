@@ -26,7 +26,25 @@
       "already_in_progress": "正在添加这台灯。"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "蓝牙连接",
+        "data": {
+          "on_demand": "按需连接"
+        },
+        "data_description": {
+          "on_demand": "每次操作后释放蓝牙。通过手机 App 或遥控器改灯后，可使用「刷新灯具状态」同步。"
+        }
+      }
+    }
+  },
   "entity": {
+    "button": {
+      "refresh_status": {
+        "name": "刷新灯具状态"
+      }
+    },
     "light": {
       "master": {
         "name": "本灯总开关"
