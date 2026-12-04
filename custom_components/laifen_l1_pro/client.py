@@ -49,12 +49,14 @@ class LampClient:
         *,
         on_state: Callable[[p.LampState | None], None] | None = None,
         reply_timeout: float = 2.5,
+        disconnect_on_idle: bool = False,
     ) -> None:
         self.address = address.upper()
         self.state: p.LampState | None = None
         self.on_state = on_state
         self._connect = connect
         self._reply_timeout = reply_timeout
+        self._disconnect_on_idle = disconnect_on_idle
         self._lock = asyncio.Lock()
         self._client = None
         self._characteristic = None
@@ -96,7 +98,8 @@ class LampClient:
             future = self._pending[1]
             if not future.done():
                 future.set_result(None)
-        self._publish(None)
+        if not self._disconnect_on_idle:
+            self._publish(None)
 
     async def _drop(self) -> None:
         client = self._client
@@ -107,11 +110,17 @@ class LampClient:
                     await client.disconnect()
             except Exception:
                 _LOGGER.debug("Closing FL71 connection failed", exc_info=True)
+            finally:
+                if self._disconnect_on_idle and client.is_connected:
+                    # Keep the transport for another disconnect attempt only.
+                    self._client = client
 
     async def _open(self) -> None:
-        if self._client is not None and self._client.is_connected:
+        if self._client is not None and self._characteristic is not None and self._client.is_connected:
             return
         await self._drop()
+        if self._client is not None:
+            raise LampUnavailable("could not release the previous Bluetooth connection")
         generation = self._generation
         try:
             async with asyncio.timeout(18):
@@ -144,6 +153,8 @@ class LampClient:
                 yield self
             finally:
                 self._transaction_generation = None
+                if self._disconnect_on_idle and self._client is not None:
+                    await self._drop()
 
     async def request(
         self, wire: int, payload: bytes, expected: int, *, reconcile: bool = False,
@@ -205,3 +216,4 @@ class LampClient:
     async def close(self) -> None:
         async with self._lock:
             await self._drop()
+            self._publish(None)
