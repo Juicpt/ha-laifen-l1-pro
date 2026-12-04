@@ -96,8 +96,16 @@
 - [x] 核对 `AGENTS.md` 的发布条款。按实际工作流更新长期约定，并链接 `docs/releasing.md`。
 - [x] 在 README 加一行 `[变更日志](CHANGELOG.md)`。通过 README 能进入日志，维护者从 `docs/releasing.md` 可走完准备、校验和发布步骤。
 - [x] 提交前运行 `git diff --check` 和对应验证命令。
-- [ ] 正式推送由获授权维护者选择版本并执行。发布后核对 GitHub Release、Marketplace 与 HACS 的版本和说明，并在 HA `2026.12.0` 测试实例从旧版升级，确认集成载入和状态回读正常。
+- [x] 获授权后正式发布 `v0.2.0`，核对 GitHub Release、发行说明和公开源码包。
+- [x] 在 HA `2026.12.0` 验收实例用正式源码包从 `v0.1.1` 原位更新，核对 Core 配置、集成版本和现有设备实体。
+- [ ] 在客户端复查 Marketplace 与 HACS 的更新展示，并复验验收实例的灯具蓝牙回读。
 
 ## 本地验收记录
 
-Python 3.14.10 编译和 15 项发布测试通过，包含日志代码块的回归。实际 git-cliff 2.14.2 在临时仓库生成了指定范围的说明，涵盖约定式提交和旧式提交。两份工作流通过 actionlint，本地核对了标签验证使用的 HACS 提交引用。根据本轮授权范围，GitHub 端演练及正式发布验收留待后续。
+Python 3.14.10 编译和 15 项发布测试通过，包含日志代码块的回归。实际 git-cliff 2.14.2 在临时仓库生成了指定范围的说明，涵盖约定式提交和旧式提交。两份工作流通过 actionlint，本地核对了标签验证使用的 HACS 提交引用。
+
+## v0.2.0 发布验收
+
+- GitHub `main` 校验和标签发布均通过。Release 正文与仓库日志一致，公开源码包内 23 个集成文件逐个匹配标签提交中的 Git 对象。 [正式 Release](https://github.com/Juicpt/ha-laifen-l1-pro/releases/tag/v0.2.0) · [发布工作流](https://github.com/Juicpt/ha-laifen-l1-pro/actions/runs/47316234604)
+- 原位更新后，HA Core 通过配置检查。本机集成版本为 `0.2.0`，21 个实体登记及自定义名称一致，设备详情页的「本灯总开关」显示在「控制」首行。
+- Marketplace 刷新遇到 GitHub 限流，本次原位更新使用公开源码包。HACS 校验在发布工作流通过。验收实例重启后灯具蓝牙连接断开，设备状态回读仍待复验。
