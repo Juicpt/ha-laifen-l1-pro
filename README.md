@@ -2,6 +2,10 @@
 
 通过本地 BLE 控制徕芬 L1 Pro（FL71）。以 Home Assistant Core 2026.12.0 为支持基线。
 
+<!-- ha-marketplace:exclude-start -->
+[![在 Home Assistant 的 Marketplace 中打开 Laifen L1 Pro](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Juicpt&repository=ha-laifen-l1-pro&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
 | HA 控件 | 功能 |
 | --- | --- |
 | 灯光 | 整灯开关，上下灯独立开关和亮度，共享色温 2900–5700 K |
