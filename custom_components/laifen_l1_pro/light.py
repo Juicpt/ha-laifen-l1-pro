@@ -11,6 +11,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class MasterLight(LaifenEntity, LightEntity):
+    # Home Assistant displays the primary entity under the device name.
+    _attr_name = None
     _attr_supported_color_modes = {ColorMode.ONOFF}
     _attr_color_mode = ColorMode.ONOFF
 
