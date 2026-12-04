@@ -57,6 +57,7 @@ class LampClient:
         self._connect = connect
         self._reply_timeout = reply_timeout
         self._disconnect_on_idle = disconnect_on_idle
+        self._closed = False
         self._lock = asyncio.Lock()
         self._client = None
         self._characteristic = None
@@ -102,18 +103,42 @@ class LampClient:
             self._publish(None)
 
     async def _drop(self) -> None:
+        if not self._disconnect_on_idle or self._client is None:
+            await self._disconnect()
+            return
+
+        # Hold the transaction lock until cleanup finishes, including when
+        # the caller cancels while BlueZ is processing the disconnect.
+        cleanup = asyncio.create_task(self._disconnect())
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        cleanup.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _disconnect(self) -> None:
         client = self._client
         self._lost(self._generation)
-        if client is not None and client.is_connected:
-            try:
-                async with asyncio.timeout(5):
-                    await client.disconnect()
-            except Exception:
-                _LOGGER.debug("Closing FL71 connection failed", exc_info=True)
-            finally:
-                if self._disconnect_on_idle and client.is_connected:
-                    # Keep the transport for another disconnect attempt only.
-                    self._client = client
+        if client is None:
+            return
+        try:
+            for _ in range(2 if self._disconnect_on_idle else 1):
+                if not client.is_connected:
+                    return
+                try:
+                    async with asyncio.timeout(5):
+                        await client.disconnect()
+                except Exception:
+                    _LOGGER.debug("Closing FL71 connection failed", exc_info=True)
+        finally:
+            if self._disconnect_on_idle and client.is_connected:
+                # Keep the transport for another disconnect attempt only.
+                self._client = client
+                _LOGGER.warning("Could not release the FL71 Bluetooth connection")
 
     async def _open(self) -> None:
         if self._client is not None and self._characteristic is not None and self._client.is_connected:
@@ -122,9 +147,16 @@ class LampClient:
         if self._client is not None:
             raise LampUnavailable("could not release the previous Bluetooth connection")
         generation = self._generation
+
+        def disconnected(connection):
+            # A failed attempt can disconnect before the connector returns a
+            # successful retry. Only the transport we adopted owns this session.
+            if self._client is connection and not connection.is_connected:
+                self._lost(generation)
+
         try:
             async with asyncio.timeout(18):
-                client = await self._connect(lambda _: self._lost(generation))
+                client = await self._connect(disconnected)
                 self._client = client
                 char = client.services.get_characteristic(p.CHARACTERISTIC_UUID)
                 if (
@@ -149,6 +181,8 @@ class LampClient:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[LampClient]:
         async with self._lock:
+            if self._closed:
+                raise LampUnavailable("the FL71 integration is no longer active")
             try:
                 yield self
             finally:
@@ -214,6 +248,9 @@ class LampClient:
             return LampIdentity(status.name, firmware)
 
     async def close(self) -> None:
+        self._closed = True
         async with self._lock:
-            await self._drop()
-            self._publish(None)
+            try:
+                await self._drop()
+            finally:
+                self._publish(None)

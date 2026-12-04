@@ -24,12 +24,20 @@ class SimulatedLamp:
         self.key_sound = False
         self.busy = False
         self.fail_faults = False
+        self.retry_during_connect = False
         self.connections = []
+        self.disconnect_started = asyncio.Event()
+        self.allow_disconnect = asyncio.Event()
+        self.allow_disconnect.set()
 
     async def connect(self, on_disconnect):
         if self.busy or any(connection.is_connected for connection in self.connections):
             raise OSError("Bluetooth already in use")
         connection = SimulatedConnection(self, on_disconnect)
+        if self.retry_during_connect:
+            connection.is_connected = False
+            on_disconnect(connection)
+            connection.is_connected = True
         self.connections.append(connection)
         return connection
 
@@ -82,6 +90,8 @@ class SimulatedConnection:
             raise AssertionError(f"unexpected request {wire:04x}")
 
     async def disconnect(self):
+        self.lamp.disconnect_started.set()
+        await self.lamp.allow_disconnect.wait()
         if self.fail_disconnect:
             self.fail_disconnect = False
             raise OSError("temporary error while releasing GATT")
@@ -92,7 +102,7 @@ class SimulatedConnection:
 class ConnectionModeTest(unittest.IsolatedAsyncioTestCase):
     def setup_lamp(self, *, on_demand):
         self.lamp = SimulatedLamp()
-        self.client = LampClient(ADDRESS, self.lamp.connect, disconnect_on_idle=on_demand)
+        self.client = LampClient(ADDRESS, self.lamp.connect, reply_timeout=0.1, disconnect_on_idle=on_demand)
         self.controller = LampCoordinator(self.client)
         self.addAsyncCleanup(self.client.close)
 
@@ -147,10 +157,46 @@ class ConnectionModeTest(unittest.IsolatedAsyncioTestCase):
             await self.client.request(p.READ_STATUS, b"", p.STATUS_REPLY)
             self.lamp.connections[0].fail_disconnect = True
 
+        self.assertFalse(self.lamp.connections[0].is_connected)
         await self.controller.async_refresh()
 
         self.assertEqual(len(self.lamp.connections), 2)
         self.assertFalse(any(connection.is_connected for connection in self.lamp.connections))
+
+    async def test_cancelling_during_idle_release_still_disconnects(self):
+        self.setup_lamp(on_demand=True)
+        self.lamp.allow_disconnect.clear()
+        operation = asyncio.create_task(self.controller.async_refresh())
+        try:
+            await asyncio.wait_for(self.lamp.disconnect_started.wait(), timeout=2)
+            operation.cancel()
+            await asyncio.sleep(0)
+            operation.cancel()
+        finally:
+            self.lamp.allow_disconnect.set()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await operation
+
+        self.assertFalse(self.lamp.connections[0].is_connected)
+
+    async def test_an_action_for_an_unloaded_client_cannot_open_a_new_link(self):
+        self.setup_lamp(on_demand=True)
+        await self.client.close()
+
+        with self.assertRaises(LampUnavailable):
+            await self.controller.async_refresh()
+
+        self.assertEqual(self.lamp.connections, [])
+
+    async def test_failed_connection_attempt_does_not_invalidate_the_successful_retry(self):
+        self.setup_lamp(on_demand=True)
+        self.lamp.retry_during_connect = True
+
+        actual = await self.controller.async_refresh()
+
+        self.assertEqual(actual.address, ADDRESS)
+        self.assertFalse(self.lamp.connections[0].is_connected)
 
     async def test_master_toggle_reads_the_phone_updated_state_before_writing(self):
         self.setup_lamp(on_demand=True)

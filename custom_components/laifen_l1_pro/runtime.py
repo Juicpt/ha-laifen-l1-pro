@@ -67,8 +67,8 @@ async def setup_entry(hass, entry: LaifenEntry) -> bool:
         await client.close()
         raise
     except LampError as err:
-        await client.close()
         if not on_demand or not isinstance(err, LampUnavailable):
+            await client.close()
             raise ConfigEntryNotReady(str(err)) from err
         # The phone may be connected during startup. Load the refresh button
         # using the identity verified when this config entry was added.
