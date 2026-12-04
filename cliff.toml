@@ -1,0 +1,22 @@
+[changelog]
+body = """
+{% if version %}## {{ version }}{% endif %}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | trim }}
+{% endfor %}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+commit_parsers = [
+    { message = "^chore\\(release\\):", skip = true },
+    { message = "^(feat[(!:]|Add )", group = "新增" },
+    { message = "^(fix[(!:]|Fix )", group = "修复" },
+    { message = "^(docs[(!:]|Docs? )", group = "文档" },
+    { message = ".*", group = "其他" },
+]
