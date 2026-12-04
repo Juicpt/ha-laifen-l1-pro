@@ -1,5 +1,6 @@
 """Connect the config entry and manage background availability."""
 import asyncio
+import logging
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -9,8 +10,11 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.util import dt as dt_util
 
 from .adapter import create_client
-from .client import LampError
+from .client import LampError, LampUnavailable
 from .coordinator import LampCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+_STARTUP_RETRY_DELAY = 5
 
 PLATFORMS = (
     Platform.LIGHT, Platform.NUMBER, Platform.SELECT, Platform.SWITCH,
@@ -54,15 +58,26 @@ async def _maintain(controller, wake):
                     await controller.async_read_faults()
 
 
-async def setup_entry(hass, entry: LaifenEntry) -> bool:
-    controller = LampCoordinator(create_client(hass, entry.data[CONF_ADDRESS]), dt_util.now)
+async def _initialize_controller(hass, address: str) -> LampCoordinator:
+    controller = LampCoordinator(create_client(hass, address), dt_util.now)
     try:
         await controller.initialize()
-    except asyncio.CancelledError:
+    except (LampError, asyncio.CancelledError):
         await controller.client.close()
         raise
+    return controller
+
+
+async def setup_entry(hass, entry: LaifenEntry) -> bool:
+    address = entry.data[CONF_ADDRESS]
+    try:
+        try:
+            controller = await _initialize_controller(hass, address)
+        except LampUnavailable:
+            _LOGGER.debug("Retrying FL71 initialization in %d seconds", _STARTUP_RETRY_DELAY)
+            await asyncio.sleep(_STARTUP_RETRY_DELAY)
+            controller = await _initialize_controller(hass, address)
     except LampError as err:
-        await controller.client.close()
         raise ConfigEntryNotReady(str(err)) from err
 
     wake = asyncio.Event()
