@@ -29,7 +29,7 @@
   "entity": {
     "light": {
       "master": {
-        "name": "Power"
+        "name": "All lights"
       },
       "upper": {
         "name": "Upper light"
@@ -78,7 +78,7 @@
         "name": "Key sounds"
       },
       "auto_brightness": {
-        "name": "Adaptive brightness"
+        "name": "Automatic brightness"
       },
       "daylight": {
         "name": "Daylight mode"

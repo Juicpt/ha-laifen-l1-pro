@@ -29,7 +29,7 @@
   "entity": {
     "light": {
       "master": {
-        "name": "整灯"
+        "name": "本灯总开关"
       },
       "upper": {
         "name": "上灯"

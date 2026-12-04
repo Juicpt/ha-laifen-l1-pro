@@ -16,7 +16,7 @@
 
 | 设备详情页实体 | YAML 占位 ID |
 | --- | --- |
-| 整灯（默认显示设备名称） | `light.laifen_example_master` |
+| 本灯总开关 | `light.laifen_example_master` |
 | 场景 | `select.laifen_example_scene` |
 | 上灯 | `light.laifen_example_upper` |
 | 下灯 | `light.laifen_example_lower` |
@@ -37,7 +37,7 @@
 
 ## 设备详情页和自动化
 
-设备详情页「控制」首行是整灯开关，默认以设备名称显示。点「上灯」或「下灯」的名称，可以在 HA 原生灯光详情中调整各自的亮度。共享色温可在「控制」里直接调整。HA 保留已有的实体自定义名称，使用默认名称时才会按主实体置顶。 [HA 主实体命名](https://contributors.home-assistant.io/blog/2023/06/28/entity-name-changes/)
+设备详情页「控制」的默认首项是「本灯总开关」。点「上灯」或「下灯」的名称，可以在 HA 原生灯光详情中调整各自的亮度。共享色温可在「控制」里直接调整。HA 会按名称排序，已有自定义名称也会参与排序。
 
 按键提示音、延时关闭分钟、夜灯开始和夜灯结束位于设备详情页的「配置」。这四项的默认语音暴露和自动生成看板展示随分类调整。若原有整设备或区域动作需要控制这些配置实体，请在该动作中明确选择实体。已有按实体 ID 配置的看板和自动化可继续引用原实体。 [HA 实体分类说明](https://contributors.home-assistant.io/core/entities/registry/#entity-categories)
 

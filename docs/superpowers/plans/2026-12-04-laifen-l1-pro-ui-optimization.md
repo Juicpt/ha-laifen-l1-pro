@@ -121,11 +121,17 @@
 
 ### 任务 4　按验收反馈调整原生设备详情页
 
-整灯使用 HA 的主实体机制，在默认命名下以设备名称显示在「控制」首行。上灯和下灯使用 HA 灯光详情调整亮度，共享色温和场景在「控制」中直接操作。需要同屏聚合时可以使用日常看板中的原生 Tile。 [HA 主实体命名](https://contributors.home-assistant.io/blog/2023/06/28/entity-name-changes/) · [HA Tile 控件](https://www.home-assistant.io/dashboards/features/)
+这一阶段让整灯使用 HA 的主实体机制，以设备名称显示在「控制」首行。后续的默认名称见任务 5。上灯和下灯使用 HA 灯光详情调整亮度，共享色温和场景在「控制」中直接操作。需要同屏聚合时可以使用日常看板中的原生 Tile。 [HA 主实体命名](https://contributors.home-assistant.io/blog/2023/06/28/entity-name-changes/) · [HA Tile 控件](https://www.home-assistant.io/dashboards/features/)
 
 - [x] 根据验收反馈移除自定义前端模块，把整灯声明为 HA 主实体。
 - [x] 运行 Python 维护测试和编译检查，按 `fix(ui): use native FL71 light controls` 边界进行本地提交。
 - [x] 安装到本机 HA。重开设备页核对整灯位置、上下灯的原生亮度详情和已有实体 ID，并检查状态回读。
+
+### 任务 5　为整灯使用可识别的默认名称
+
+- [x] 整灯采用独立的中英文翻译名称。简体中文为「本灯总开关」，英文为「All lights」。使用 HA 的按名称排序规则，英文亮度自适应命名为「Automatic brightness」。
+- [x] 验证简体中文和英文默认顺序以及 Python 编译，按 `fix(ui): clarify the FL71 master switch label` 进行本地提交。
+- [ ] 在本机设备页确认新名称、首行位置及实体 ID。
 
 ## 验收记录
 
