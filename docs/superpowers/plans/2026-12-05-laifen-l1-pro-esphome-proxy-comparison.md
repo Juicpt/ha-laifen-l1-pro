@@ -10,7 +10,7 @@
 
 **已确认设计**　`98f798a` 的 [ESPHome 主动代理对照设计](../specs/2026-12-05-laifen-l1-pro-esphome-proxy-comparison-design.md)。
 
-**当前进度**　代理硬件暂缺，当前交付实施计划。待已有主动代理可用时，从任务 1 的前置核对接续。上一轮本机 2/10 作为历史参照，本次两组使用同一验收时段的新采样。 [前次十轮记录](2026-12-05-laifen-l1-pro-short-session-recovery.md#60-秒连续回读)
+**当前进度**　实施计划已确认。任务 1 已完成候选归档、校验和与采样模板。主动代理可用后从任务 2 接续。上一轮本机 2/10 作为历史参照，本次两组使用同一验收时段的新采样。 [前次十轮记录](2026-12-05-laifen-l1-pro-short-session-recovery.md#60-秒连续回读)
 
 ## Global Constraints
 
@@ -41,9 +41,11 @@
 
 ### Task 1 · 准备候选和记录模板
 
-- [ ] 在执行工作树运行 `git rev-parse --verify 3c75d66`，核对返回 `3c75d66a93de98c526d7681941998a1ec8d3312a`。用 `git archive --format=tar.gz -o <验收目录>/candidate-3c75d66.tar.gz 3c75d66 -- custom_components/laifen_l1_pro` 生成候选。保存运行文件的相对路径和 SHA-256，部署和回滚都按该格式比对。
-- [ ] 按 [AGENTS.md](../../../AGENTS.md) 用 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro` 检查集成。需要时将 `--python` 指向同版解释器路径。
-- [ ] 为每个轮次准备记录行，字段为组别、轮次、启动与结束时间、所选适配器、插件会话与补连次数、`4102/C102`、`4103/8103`、有效状态、错误阶段、释放结果及下轮间隔。App 记录再加 App 改值、退出和 HA 同步时间。
+- [x] 在执行工作树运行 `git rev-parse --verify 3c75d66`，核对返回 `3c75d66a93de98c526d7681941998a1ec8d3312a`。用 `git -c core.autocrlf=false archive --format=tar.gz -o <验收目录>/candidate-3c75d66.tar.gz 3c75d66 -- custom_components/laifen_l1_pro` 按 Git 原始文件内容生成候选。保存运行文件的相对路径和 SHA-256，部署和回滚都按该格式比对。
+- [x] 按 [AGENTS.md](../../../AGENTS.md) 用 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro` 检查集成。需要时将 `--python` 指向同版解释器路径。
+- [x] 为每个轮次准备记录行，字段为组别、轮次、启动与结束时间、所选适配器、插件会话与补连次数、`4102/C102`、`4103/8103`、有效状态、错误阶段、释放结果及下轮间隔。App 记录再加 App 改值、退出和 HA 同步时间。
+
+已核对归档的 24 个运行文件与 Git 对象逐字节一致。Python 3.14.10 集成编译通过。验收模板已预留 A、B 各十轮和 App、自动化、恢复记录，文件保存在本计划的验收目录。
 
 ### Task 2 · 在原 HA 加载候选并验证代理路径
 
