@@ -33,7 +33,16 @@
         "data": {
           "connection_mode": "连接模式"
         }
+      },
+      "interval": {
+        "title": "间隔式短连",
+        "data": {
+          "refresh_interval_seconds": "刷新间隔（秒）"
+        }
       }
+    },
+    "error": {
+      "invalid_refresh_interval": "请输入大于 0 的整数秒。"
     }
   },
   "exceptions": {
@@ -145,7 +154,8 @@
     "connection_mode": {
       "options": {
         "continuous": "持续连接",
-        "on_demand": "按需短连"
+        "on_demand": "按需短连",
+        "interval": "间隔式短连"
       }
     },
     "schedule_mode": {

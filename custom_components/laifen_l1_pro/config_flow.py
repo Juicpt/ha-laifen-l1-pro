@@ -12,7 +12,10 @@ from homeassistant.helpers import selector
 
 from .adapter import create_client
 from .client import LampError, UnsupportedLamp
-from .const import CONF_CONNECTION_MODE, CONF_ON_DEMAND, DOMAIN, NAME_PREFIX, ConnectionMode, connection_mode_from_options
+from .const import (
+    CONF_CONNECTION_MODE, CONF_ON_DEMAND, CONF_REFRESH_INTERVAL, DOMAIN, NAME_PREFIX,
+    ConnectionMode, connection_mode_from_options, refresh_interval_from_options, validate_refresh_interval,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
@@ -98,13 +101,19 @@ class LaifenConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=identity.name, data={CONF_ADDRESS: address}), ""
 
 
+class _RefreshIntervalSelector(selector.NumberSelector):
+    def __call__(self, data: Any) -> Any:
+        # Defer validation to the form so coercion cannot turn true into 1.
+        return data
+
+
 class LaifenOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            options = dict(self.config_entry.options)
-            options.pop(CONF_ON_DEMAND, None)
-            options[CONF_CONNECTION_MODE] = ConnectionMode(user_input[CONF_CONNECTION_MODE]).value
-            return self.async_create_entry(data=options)
+            mode = ConnectionMode(user_input[CONF_CONNECTION_MODE])
+            if mode is ConnectionMode.INTERVAL:
+                return await self.async_step_interval()
+            return self._save_mode(mode)
 
         schema = probatio.Schema({
             probatio.Required(
@@ -116,3 +125,30 @@ class LaifenOptionsFlow(OptionsFlowWithReload):
             )),
         })
         return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_interval(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            try:
+                interval = validate_refresh_interval(user_input.get(CONF_REFRESH_INTERVAL))
+            except ValueError:
+                errors[CONF_REFRESH_INTERVAL] = "invalid_refresh_interval"
+            else:
+                return self._save_mode(ConnectionMode.INTERVAL, interval=interval)
+
+        schema = probatio.Schema({
+            probatio.Required(
+                CONF_REFRESH_INTERVAL, default=refresh_interval_from_options(self.config_entry.options),
+            ): _RefreshIntervalSelector(selector.NumberSelectorConfig(
+                min=1, step=1, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="s",
+            )),
+        })
+        return self.async_show_form(step_id="interval", data_schema=schema, errors=errors)
+
+    def _save_mode(self, mode: ConnectionMode, *, interval: int | None = None) -> ConfigFlowResult:
+        options = dict(self.config_entry.options)
+        options.pop(CONF_ON_DEMAND, None)
+        options[CONF_CONNECTION_MODE] = mode.value
+        if interval is not None:
+            options[CONF_REFRESH_INTERVAL] = interval
+        return self.async_create_entry(data=options)

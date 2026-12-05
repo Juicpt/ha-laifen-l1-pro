@@ -63,6 +63,7 @@ class LampClient:
         self._disconnect_on_idle = disconnect_on_idle
         self._closed = False
         self._lock = asyncio.Lock()
+        self._transactions = 0
         self._client = None
         self._characteristic = None
         self._generation = 0
@@ -185,28 +186,36 @@ class LampClient:
             raise LampUnavailable(f"could not subscribe to the lamp ({err})") from err
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[LampClient]:
-        async with self._lock:
-            if self._closed:
-                raise LampUnavailable("the FL71 integration is no longer active")
-            release = self.disconnect_on_idle
-            try:
-                yield self
-            except LampReleaseError:
-                release = False
-                raise
-            except asyncio.CancelledError:
-                release = False
-                if self._characteristic is not None:
-                    try:
+    async def transaction(self, *, skip_if_busy: bool = False) -> AsyncIterator[LampClient | None]:
+        # A waiter still owns its place even during the lock handoff.
+        if skip_if_busy and self._transactions:
+            yield None
+            return
+        self._transactions += 1
+        try:
+            async with self._lock:
+                if self._closed:
+                    raise LampUnavailable("the FL71 integration is no longer active")
+                release = self.disconnect_on_idle
+                try:
+                    yield self
+                except LampReleaseError:
+                    release = False
+                    raise
+                except asyncio.CancelledError:
+                    release = False
+                    if self._characteristic is not None:
+                        try:
+                            await self._drop()
+                        except LampReleaseError:
+                            _LOGGER.warning("Could not release FL71 Bluetooth after cancellation")
+                    raise
+                finally:
+                    self._transaction_generation = None
+                    if release:
                         await self._drop()
-                    except LampReleaseError:
-                        _LOGGER.warning("Could not release FL71 Bluetooth after cancellation")
-                raise
-            finally:
-                self._transaction_generation = None
-                if release:
-                    await self._drop()
+        finally:
+            self._transactions -= 1
 
     async def request(
         self, wire: int, payload: bytes, expected: int, *, reconcile: bool = False,

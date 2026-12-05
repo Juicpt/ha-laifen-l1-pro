@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapter import create_client
 from .client import LampError, LampIdentity, LampReleaseError, LampUnavailable
-from .const import DOMAIN, ConnectionMode, connection_mode_from_options
+from .const import DOMAIN, ConnectionMode, connection_mode_from_options, refresh_interval_from_options
 from .coordinator import LampCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +73,15 @@ async def _maintain(controller, wake):
                 next_fault = loop.time() + 300
                 with suppress(LampError, ValueError):
                     await controller.async_read_faults()
+
+
+async def _maintain_interval(controller: LampCoordinator, interval: int) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await controller.async_poll_status()
+        except LampError as err:
+            _LOGGER.debug("FL71 interval refresh could not complete: %s", err)
 
 
 def _store_runtime(hass, entry: LaifenEntry, runtime: LampRuntime) -> None:
@@ -141,6 +150,11 @@ async def setup_entry(hass, entry: LaifenEntry) -> bool:
 
         entry.async_on_unload(controller.subscribe(state_changed))
         runtime.task = hass.async_create_background_task(_maintain(controller, wake), "laifen_l1_pro_refresh")
+    elif mode is ConnectionMode.INTERVAL:
+        interval = refresh_interval_from_options(entry.options)
+        runtime.task = hass.async_create_background_task(
+            _maintain_interval(runtime.controller, interval), "laifen_l1_pro_interval_refresh",
+        )
     return True
 
 

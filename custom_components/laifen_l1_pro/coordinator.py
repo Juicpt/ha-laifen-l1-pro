@@ -82,6 +82,10 @@ class LampCoordinator:
                     await self._read_faults()
             return state
 
+    async def async_poll_status(self) -> p.LampState | None:
+        async with self.client.transaction(skip_if_busy=True) as link:
+            return await self._read_status() if link is not None else None
+
     async def _ack(self, wire: int, data: bytes) -> None:
         reply = await self.client.request(wire, data, wire | 0xC000)
         if reply.payload[:1] != b"\x00":

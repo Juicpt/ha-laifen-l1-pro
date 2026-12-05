@@ -30,12 +30,14 @@ class SimulatedLamp:
         self.write_gate = None
         self.unadopted_disconnect = False
         self.links = []
+        self.connection_attempts = 0
         self.omit_replies = set()
         self.schedule_replies = []
         self.wrote = asyncio.Event()
         self.disconnecting = asyncio.Event()
 
     async def connect(self, disconnected):
+        self.connection_attempts += 1
         if self.occupied:
             raise OSError("lamp is busy")
         if any(link.is_connected for link in self.links):
@@ -305,6 +307,30 @@ class TestOptionsFlow:
     def async_create_entry(self, *, data):
         return data
 
+    def async_show_form(self, *, step_id, data_schema, errors=None):
+        return {"step_id": step_id, "data_schema": data_schema, "errors": errors or {}}
+
+
+class NumberSelector:
+    def __init__(self, config):
+        self.config = config
+
+    def __call__(self, value):
+        return float(value)
+
+
+class ControlledDelay:
+    def __init__(self):
+        self.waits = asyncio.Queue()
+
+    async def __call__(self, seconds):
+        gate = asyncio.get_running_loop().create_future()
+        await self.waits.put((seconds, gate))
+        await gate
+
+    async def next(self):
+        return await asyncio.wait_for(self.waits.get(), 3)
+
 
 class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -336,15 +362,19 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         return client
 
     def load_options(self):
+        selector = SimpleNamespace(
+            NumberSelector=NumberSelector, NumberSelectorConfig=dict,
+            NumberSelectorMode=SimpleNamespace(BOX="box"),
+        )
         stubs = {
-            "probatio": SimpleNamespace(),
+            "probatio": SimpleNamespace(Schema=dict, Required=lambda field, **_: field),
             "homeassistant.components": SimpleNamespace(bluetooth=SimpleNamespace()),
             "homeassistant.config_entries": SimpleNamespace(
                 ConfigFlow=TestConfigFlow, ConfigFlowResult=dict, OptionsFlowWithReload=TestOptionsFlow,
             ),
             "homeassistant.const": SimpleNamespace(CONF_ADDRESS="address"),
             "homeassistant.core": SimpleNamespace(callback=lambda fn: fn),
-            "homeassistant.helpers": SimpleNamespace(selector=SimpleNamespace()),
+            "homeassistant.helpers": SimpleNamespace(selector=selector),
             "custom_components.laifen_l1_pro.adapter": SimpleNamespace(create_client=self.create_client),
         }
         flow = load_component("config_flow", stubs)
@@ -492,3 +522,141 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         )
         await self.start_short()
         self.assertEqual(1, len(self.lamp.links))
+
+    async def interval_entry(self, interval=None):
+        self.entry.options = {"connection_mode": "interval"}
+        if interval is not None:
+            self.entry.options["refresh_interval_seconds"] = interval
+        clock = ControlledDelay()
+        self.runtime.asyncio.sleep = clock
+        self.hass.async_create_background_task = lambda coro, name: asyncio.create_task(coro, name=name)
+        controller = await self.start_short()
+        runtime = self.entry.runtime_data
+        self.addAsyncCleanup(runtime.close)
+        self.assertTrue(controller.client.disconnect_on_idle, "interval mode did not use short connections")
+        self.assertIsNotNone(runtime.task)
+        return controller, clock
+
+    async def test_interval_number_validation_and_round_trip(self):
+        from custom_components.laifen_l1_pro import const
+
+        flow = self.load_options()
+        try:
+            form = await flow.async_step_init({"connection_mode": "interval"})
+        except ValueError as err:
+            self.fail(f"interval mode cannot be selected: {err}")
+        self.assertEqual("interval", form.get("step_id"), "mode selection did not open the interval form")
+        key = "refresh_interval_seconds"
+        widget = form["data_schema"][key]
+        self.assertEqual({"min": 1, "step": 1, "mode": "box", "unit_of_measurement": "s"}, widget.config)
+        read_interval = const.refresh_interval_from_options
+        self.assertEqual(60, read_interval({}))
+        for value in (True, 0, -1, 1.5, float("inf"), float("nan"), "45", 10**400):
+            with self.subTest(value=value):
+                result = await flow.async_step_interval({key: widget(value)})
+                self.assertEqual({key: "invalid_refresh_interval"}, result.get("errors"))
+                self.assertEqual(60, read_interval({key: value}))
+
+        self.entry.options = await flow.async_step_interval({key: widget(45.0)})
+        self.assertEqual(45, self.entry.options[key])
+        self.assertIs(int, type(self.entry.options[key]))
+        for mode in ("on_demand", "continuous"):
+            self.entry.options = await flow.async_step_init({"connection_mode": mode})
+            self.assertEqual(45, self.entry.options[key])
+        await flow.async_step_init({"connection_mode": "interval"})
+        self.entry.options = await flow.async_step_interval({key: widget(45)})
+        self.assertEqual(45, read_interval(self.entry.options))
+
+    async def test_explicit_actions_run_before_first_poll(self):
+        controller, clock = await self.interval_entry()
+        seconds, first_due = await clock.next()
+        self.assertEqual(60, seconds)
+        self.assertEqual([], self.lamp.links)
+        lights, _, buttons = self.load_entities(button=True)
+        await lights.MasterLight(controller).async_turn_on()
+        await buttons.RefreshStatusButton(controller).async_press()
+        self.assertFalse(first_due.done())
+        self.assertEqual(2, len(self.lamp.links))
+        self.assertTrue(self.lamp.power)
+        self.assertFalse(any(link.is_connected for link in self.lamp.links))
+
+        first_due.set_result(None)
+        seconds, _ = await clock.next()
+        self.assertEqual(60, seconds)
+        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertFalse(self.lamp.links[-1].is_connected)
+
+    async def test_explicit_action_follows_inflight_poll(self):
+        controller, clock = await self.interval_entry()
+        _, first_due = await clock.next()
+        self.lamp.write_gate = asyncio.Event()
+        first_due.set_result(None)
+        await asyncio.wait_for(self.lamp.wrote.wait(), 2)
+        turning_on = asyncio.create_task(controller.async_set_master(True))
+        await asyncio.sleep(0)
+        self.assertFalse(turning_on.done())
+        self.assertTrue(clock.waits.empty())
+        self.assertEqual(1, len(self.lamp.links))
+        self.lamp.write_gate.set()
+        await asyncio.wait_for(turning_on, 3)
+        seconds, next_due = await clock.next()
+        self.assertEqual(60, seconds)
+        self.assertFalse(next_due.done())
+        self.assertEqual(2, len(self.lamp.links))
+        self.assertTrue(self.lamp.power)
+        self.assertFalse(any(link.is_connected for link in self.lamp.links))
+
+    async def test_poll_skips_waiter_during_lock_handoff(self):
+        controller, clock = await self.interval_entry()
+        _, first_due = await clock.next()
+        async with controller.client.transaction():
+            queued = asyncio.create_task(controller.async_refresh())
+            await asyncio.sleep(0)
+        # Run inline before the task woken by lock release resumes.
+        self.assertIsNone(await controller.async_poll_status())
+        self.assertEqual([], self.lamp.links)
+        async with controller.client.transaction():
+            first_due.set_result(None)
+            seconds, _ = await clock.next()
+            self.assertEqual(60, seconds)
+        await asyncio.wait_for(queued, 3)
+        self.assertEqual(1, len(self.lamp.links))
+
+    async def test_poll_cadence_retains_state_while_app_is_connected(self):
+        controller, clock = await self.interval_entry(45)
+        values = []
+        controller.subscribe(lambda: values.append(controller.state.kelvin))
+        for expected_attempts, (occupied, kelvin, history) in enumerate((
+            (False, 4000, [4000]), (True, 4200, [4000]), (False, 4000, [4000]),
+            (False, 4200, [4000, 4200]),
+        ), start=1):
+            self.lamp.occupied = occupied
+            self.lamp.kelvin = kelvin
+            seconds, due = await clock.next()
+            self.assertEqual(45, seconds)
+            due.set_result(None)
+            seconds, next_due = await clock.next()
+            self.assertEqual(45, seconds)
+            self.assertEqual(expected_attempts, self.lamp.connection_attempts)
+            self.assertEqual(history, values)
+            self.assertEqual(history[-1], controller.state.kelvin)
+            self.assertFalse(any(link.is_connected for link in self.lamp.links))
+            clock.waits.put_nowait((seconds, next_due))
+
+    async def test_reload_or_stop_cancels_pending_poll(self):
+        _, clock = await self.interval_entry(60)
+        _, old_wait = await clock.next()
+        prior = self.entry.runtime_data
+        self.assertTrue(await self.runtime.unload_entry(self.hass, self.entry))
+        self.assertTrue(old_wait.cancelled())
+        self.assertTrue(prior.task.cancelled())
+
+        _, clock = await self.interval_entry(17)
+        seconds, new_wait = await clock.next()
+        self.assertEqual(17, seconds)
+        self.assertTrue(await self.runtime.unload_entry(self.hass, self.entry))
+        self.assertTrue(new_wait.cancelled())
+        self.entry.options = {"connection_mode": "on_demand", "refresh_interval_seconds": 17}
+        await self.start_short()
+        self.assertIsNone(self.entry.runtime_data.task)
+        self.assertEqual([], self.lamp.links)

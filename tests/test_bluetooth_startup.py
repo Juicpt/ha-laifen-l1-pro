@@ -57,6 +57,7 @@ def load_runtime(create_client, sleep, device=None):
     runtime = load_component("runtime", modules)
     runtime.asyncio = SimpleNamespace(
         CancelledError=asyncio.CancelledError, Event=asyncio.Event, sleep=sleep,
+        get_running_loop=asyncio.get_running_loop, timeout=asyncio.timeout,
     )
     return runtime
 
