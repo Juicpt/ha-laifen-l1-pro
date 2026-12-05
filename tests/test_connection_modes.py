@@ -5,7 +5,7 @@ from functools import reduce
 from operator import xor
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.laifen_l1_pro import client as transport, protocol as p
 from custom_components.laifen_l1_pro.coordinator import LampCoordinator, Setting, Zone
@@ -206,6 +206,35 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
             [wire for wire, _ in link.requests] for link in lamp.links
         ])
         self.assertFalse(any(link.is_connected for link in lamp.links))
+
+    async def test_cached_gatt_resolution_still_allows_the_short_link_to_settle(self):
+        lamp = SimulatedLamp()
+        controller = self.make_controller(lamp, short=True)
+        elapsed = 0.0
+        real_sleep = asyncio.sleep
+        write = SimulatedLink.write_gatt_char
+
+        async def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            await real_sleep(0)
+
+        async def write_when_ready(link, characteristic, data, *, response):
+            if elapsed < 0.4:
+                link.lose_link()
+                return
+            await write(link, characteristic, data, response=response)
+
+        with (
+            patch.object(transport.asyncio, "sleep", advance),
+            patch.object(SimulatedLink, "write_gatt_char", write_when_ready),
+        ):
+            try:
+                state = await controller.async_refresh()
+            except transport.LampUnavailable as err:
+                self.fail(f"the first command reached the lamp before the link was ready: {err}")
+        self.assertEqual(4000, state.kelvin)
+        self.assertFalse(lamp.links[0].is_connected)
 
     async def test_cancelled_request_blocks_reopen_until_released(self):
         lamp = SimulatedLamp()

@@ -172,8 +172,8 @@ class LampClient:
                 ):
                     raise UnsupportedLamp("missing FF01/FF02 write/notify characteristic")
                 self._characteristic = char
-                # Allow the FL71 GATT server to settle on a newly opened link.
-                await asyncio.sleep(0.25)
+                # BlueZ can resolve cached services before the FL71 is ready on a short reconnect.
+                await asyncio.sleep(0.5 if self.disconnect_on_idle else 0.25)
                 await client.start_notify(char, lambda _, data: self._receive(generation, data))
         except LampError:
             await self._drop()
