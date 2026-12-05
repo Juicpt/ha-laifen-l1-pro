@@ -34,6 +34,14 @@ class LampTimeout(LampUnavailable):
     """A transport write or application reply timed out."""
 
 
+class _ReplyTimeout(LampTimeout):
+    """The write completed but the expected notification did not arrive."""
+
+
+class _LinkUnavailable(LampUnavailable):
+    """An acquired link lost its transport or a known FL71 characteristic."""
+
+
 class _ShortSessionBudgetExhausted(LampTimeout):
     """The transaction has no time or allowance to prepare another connection."""
 
@@ -44,6 +52,19 @@ class LampReleaseError(LampError):
 
 class UnsupportedLamp(LampError):
     """The device does not identify as an FL71."""
+
+
+def _transport_error(client: BleakClient | None, err: Exception, operation: str) -> LampUnavailable:
+    message = f"{operation} failed ({err})"
+    if client is not None:
+        name = getattr(err, "dbus_error", None)
+        if not client.is_connected or name == "org.bluez.Error.NotConnected" or (
+            name == "org.bluez.Error.Failed" and getattr(err, "dbus_error_details", None) == "Not connected"
+        ):
+            return _LinkUnavailable(message)
+    if isinstance(err, TimeoutError):
+        return LampTimeout(f"{operation} timed out")
+    return LampUnavailable(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +82,7 @@ class LampClient:
         on_state: Callable[[p.LampState | None], None] | None = None,
         reply_timeout: float = 2.5,
         disconnect_on_idle: bool = False,
+        known_lamp: bool = False,
     ) -> None:
         self.address = address.upper()
         self.state: p.LampState | None = None
@@ -68,6 +90,7 @@ class LampClient:
         self._connect = connect
         self._reply_timeout = reply_timeout
         self._disconnect_on_idle = disconnect_on_idle
+        self._known_lamp = known_lamp
         self._closed = False
         self._lock = asyncio.Lock()
         self._transactions = 0
@@ -179,11 +202,16 @@ class LampClient:
             if self._client is connection and not connection.is_connected:
                 self._lost(generation)
 
+        client = None
         try:
             async with asyncio.timeout(18):
                 client = await self._connect(disconnected)
                 self._client = client
+                if not client.is_connected:
+                    raise _LinkUnavailable("lamp disconnected before subscription")
                 char = client.services.get_characteristic(p.CHARACTERISTIC_UUID)
+                if char is None and self._known_lamp:
+                    raise _LinkUnavailable("FF02 characteristic unavailable on the registered FL71")
                 if (
                     char is None or char.service_uuid.lower() != p.SERVICE_UUID
                     or not {"write", "notify"}.issubset(char.properties)
@@ -197,36 +225,39 @@ class LampClient:
         except LampError:
             await self._drop()
             raise
-        except TimeoutError as err:
-            await self._drop()
-            raise LampTimeout("connection or subscription timed out") from err
         except Exception as err:
+            failure = _transport_error(client, err, "FL71 connection or subscription")
             await self._drop()
-            raise LampUnavailable(f"could not subscribe to the lamp ({err})") from err
+            raise failure from err
 
     async def _start_short_session(self) -> p.Frame:
         loop = asyncio.get_running_loop()
         if self._short_session_deadline is None:
             self._short_session_deadline = loop.time() + _SHORT_SESSION_TIMEOUT
         deadline = self._short_session_deadline
-        if loop.time() >= deadline:
-            raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out")
         if self._short_sessions >= _MAX_SHORT_SESSIONS:
             raise _ShortSessionBudgetExhausted("FL71 short-session connection allowance exhausted")
 
-        self._short_sessions += 1
-        try:
-            async with asyncio.timeout_at(deadline):
-                await self._open()
-                model = await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY)
-                self._check_model(model)
-        except TimeoutError as err:
-            await self._drop()
-            raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out") from err
-        except UnsupportedLamp:
-            await self._drop()
-            raise
-        return model
+        while True:
+            if loop.time() >= deadline:
+                raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out")
+            self._short_sessions += 1
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self._open()
+                    model = await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY)
+                    self._check_model(model)
+                    return model
+            except (_LinkUnavailable, _ReplyTimeout):
+                await self._drop()
+                if self._short_sessions >= _MAX_SHORT_SESSIONS:
+                    raise
+            except TimeoutError as err:
+                await self._drop()
+                raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out") from err
+            except UnsupportedLamp:
+                await self._drop()
+                raise
 
     @asynccontextmanager
     async def transaction(self, *, skip_if_busy: bool = False) -> AsyncIterator[LampClient | None]:
@@ -289,26 +320,29 @@ class LampClient:
     async def _exchange(self, wire: int, payload: bytes, expected: int) -> p.Frame:
         client, char = self._client, self._characteristic
         if client is None or char is None or not client.is_connected:
-            raise LampUnavailable("lamp disconnected while subscribing")
+            raise _LinkUnavailable("lamp disconnected while subscribing")
         self._transaction_generation = self._generation
         future = asyncio.get_running_loop().create_future()
         self._pending = expected, future
+        waiting_for_reply = False
         try:
             async with asyncio.timeout(6):
                 await client.write_gatt_char(char, p.encode_request(wire, payload), response=True)
+            waiting_for_reply = True
             async with asyncio.timeout(self._reply_timeout):
                 result = await future
             if result is None:
-                raise LampUnavailable("lamp disconnected before its reply")
+                raise _LinkUnavailable("lamp disconnected before its reply")
             return result
-        except TimeoutError as err:
-            await self._drop()
-            raise LampTimeout(f"no reply for {wire:04X}") from err
         except LampError:
             raise
         except Exception as err:
+            if waiting_for_reply and isinstance(err, TimeoutError):
+                failure = _ReplyTimeout(f"no reply for {wire:04X}")
+            else:
+                failure = _transport_error(client, err, f"FL71 write {wire:04X}")
             await self._drop()
-            raise LampUnavailable(f"could not write {wire:04X} ({err})") from err
+            raise failure from err
         finally:
             self._pending = None
             future.cancel()

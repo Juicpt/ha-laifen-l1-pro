@@ -17,6 +17,15 @@ from test_bluetooth_startup import (
 ADDRESS = "12:34:56:78:9A:BC"
 
 
+class DBusError(Exception):
+    """Expose the structured error fields provided by Bleak."""
+
+    def __init__(self, name, details):
+        super().__init__(details)
+        self.dbus_error = "org.bluez.Error." + name
+        self.dbus_error_details = details
+
+
 class SimulatedLamp:
     def __init__(self):
         self.power = False
@@ -30,6 +39,7 @@ class SimulatedLamp:
         self.write_gate = None
         self.unadopted_disconnect = False
         self.links = []
+        self.link_options = []
         self.connection_attempts = 0
         self.omit_replies = set()
         self.require_model_first = False
@@ -46,7 +56,8 @@ class SimulatedLamp:
             raise OSError("lamp is busy")
         if any(link.is_connected for link in self.links):
             raise AssertionError("another link still owns the lamp")
-        link = SimulatedLink(self, disconnected)
+        options = self.link_options.pop(0) if self.link_options else {}
+        link = SimulatedLink(self, disconnected, **options)
         self.links.append(link)
         if self.unadopted_disconnect:
             disconnected(SimpleNamespace(is_connected=False))
@@ -65,9 +76,16 @@ class SimulatedLamp:
 class SimulatedLink:
     characteristic = SimpleNamespace(service_uuid=p.SERVICE_UUID, properties=["write", "notify"])
 
-    def __init__(self, lamp, disconnected):
+    def __init__(
+        self, lamp, disconnected, *, characteristic=characteristic, model_reply=p.MODEL,
+        write_errors=None, notify_error=None,
+    ):
         self.lamp = lamp
         self.disconnected = disconnected
+        self.characteristic = characteristic
+        self.model_reply = model_reply
+        self.write_errors = write_errors or {}
+        self.notify_error = notify_error
         self.is_connected = True
         self.services = self
         self.disconnects = 0
@@ -79,6 +97,8 @@ class SimulatedLink:
         return self.characteristic if uuid == p.CHARACTERISTIC_UUID else None
 
     async def start_notify(self, characteristic, receive):
+        if self.notify_error:
+            raise self.notify_error
         self.receive = receive
 
     async def stop_notify(self, characteristic):
@@ -95,6 +115,8 @@ class SimulatedLink:
         payload = packet[6:-1]
         self.requests.append((wire, payload))
         self.lamp.wrote.set()
+        if wire in self.write_errors:
+            raise self.write_errors[wire]
         if self.lamp.write_gate is not None:
             await self.lamp.write_gate.wait()
         if self.lamp.stale_subscription:
@@ -126,7 +148,9 @@ class SimulatedLink:
             case p.READ_FAULTS:
                 reply, data = p.FAULTS_REPLY, b"\x00\x00\x01"
             case p.READ_MODEL:
-                reply, data = p.MODEL_REPLY, b"\x03\x71"
+                if self.model_reply is None:
+                    return
+                reply, data = p.MODEL_REPLY, self.model_reply
             case p.READ_VERSION:
                 reply, data = p.VERSION_REPLY, b"V2005.TEST"
             case p.SYNC_CLOCK | p.WRITE_SCHEDULE:
@@ -242,6 +266,180 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         link, = lamp.links
         self.assertEqual([(p.READ_MODEL, b"")], link.requests)
         self.assertFalse(link.is_connected)
+
+    async def test_short_model_write_not_connected_recovers_once(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"write_errors": {p.READ_MODEL: DBusError("Failed", "Not connected")}}]
+        controller = self.make_controller(lamp, short=True)
+        updates = []
+        controller.subscribe(lambda: updates.append(controller.state.kelvin))
+        stale = lamp.status()
+        lamp.kelvin = 4600
+        start_notify = SimulatedLink.start_notify
+
+        async def subscribe(link, characteristic, receive):
+            await start_notify(link, characteristic, receive)
+            if len(lamp.links) == 2:
+                old = lamp.links[0]
+                self.assertFalse(old.is_connected)
+                old.notify(p.STATUS_REPLY, stale)
+                old.disconnected(old)
+
+        with patch.object(SimulatedLink, "start_notify", subscribe):
+            self.assertEqual(4600, (await controller.async_refresh()).kelvin)
+
+        first, second = lamp.links
+        self.assertEqual([(p.READ_MODEL, b"")], first.requests)
+        self.assertEqual([(p.READ_MODEL, b""), (p.READ_STATUS, b"")], second.requests)
+        self.assertEqual([1, 1], [link.disconnects for link in lamp.links])
+        self.assertEqual([4600], updates)
+
+    async def test_short_handshake_recovers_subscription_loss_and_model_reply_timeout(self):
+        for failure in ({"notify_error": DBusError("NotConnected", "")}, {"model_reply": None}):
+            with self.subTest(failure=failure):
+                lamp = SimulatedLamp()
+                lamp.link_options = [failure]
+                controller = self.make_controller(lamp, short=True)
+                self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+                self.assertEqual(2, len(lamp.links))
+                self.assertFalse(any(link.is_connected for link in lamp.links))
+
+        lamp = SimulatedLamp()
+        controller = self.make_controller(lamp, short=True)
+        start_notify = SimulatedLink.start_notify
+
+        async def disconnect_on_subscribe(link, characteristic, receive):
+            if len(lamp.links) == 1:
+                link.lose_link()
+                raise OSError("subscription interrupted")
+            await start_notify(link, characteristic, receive)
+
+        with patch.object(SimulatedLink, "start_notify", disconnect_on_subscribe):
+            self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+        self.assertEqual(2, len(lamp.links))
+
+    async def test_short_handshake_recovers_after_model_link_disconnects(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"model_reply": None}]
+        lamp.write_gate = asyncio.Event()
+        controller = self.make_controller(lamp, short=True)
+        refresh = asyncio.create_task(controller.async_refresh())
+        await asyncio.wait_for(lamp.wrote.wait(), 2)
+        lamp.links[0].lose_link()
+        lamp.write_gate.set()
+        self.assertEqual(4000, (await refresh).kelvin)
+        self.assertEqual(2, lamp.connection_attempts)
+
+    async def test_short_recovery_excludes_other_errors_and_normal_commands(self):
+        for options, error_type in (
+            ({"notify_error": OSError("[org.bluez.Error.Failed] Not connected")}, transport.LampUnavailable),
+            ({"notify_error": DBusError("Failed", "Not authorized")}, transport.LampUnavailable),
+            ({"write_errors": {p.READ_MODEL: TimeoutError()}}, transport.LampTimeout),
+            ({"write_errors": {p.MASTER: DBusError("NotConnected", "")}}, transport.LampUnavailable),
+        ):
+            with self.subTest(options=options):
+                lamp = SimulatedLamp()
+                lamp.link_options = [options]
+                controller = self.make_controller(lamp, short=True)
+                with self.assertRaises(error_type):
+                    await controller.async_set_master(True)
+                link, = lamp.links
+                self.assertFalse(link.is_connected)
+                if p.MASTER in options.get("write_errors", {}):
+                    self.assertEqual(1, sum(wire == p.MASTER for wire, _ in link.requests))
+
+    async def test_connector_failure_is_left_to_the_connector(self):
+        for error in (DBusError("Failed", "Not connected"), OSError("0x3E")):
+            with self.subTest(error=error):
+                lamp = SimulatedLamp()
+                lamp.connect = AsyncMock(side_effect=error)
+                controller = self.make_controller(lamp, short=True)
+                with self.assertRaises(transport.LampUnavailable):
+                    await controller.async_refresh()
+                lamp.connect.assert_awaited_once()
+
+    async def test_recovery_stops_when_old_link_cannot_be_released(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"notify_error": DBusError("NotConnected", "")}]
+        lamp.reject_release = True
+        controller = self.make_controller(lamp, short=True)
+        for _ in range(2):
+            with self.assertRaises(transport.LampReleaseError):
+                await controller.async_refresh()
+            self.assertEqual(1, lamp.connection_attempts)
+            self.assertTrue(lamp.links[0].is_connected)
+        lamp.reject_release = False
+        self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+        self.assertEqual(2, lamp.connection_attempts)
+
+    async def test_recovery_cleanup_consumes_the_deadline(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"write_errors": {p.READ_MODEL: DBusError("Failed", "Not connected")}}]
+        controller = self.make_controller(lamp, short=True)
+        loop = asyncio.get_running_loop()
+        read_time = loop.time
+        elapsed = 0
+        disconnect = SimulatedLink.disconnect
+
+        async def slow_disconnect(link):
+            nonlocal elapsed
+            await disconnect(link)
+            elapsed = 19
+
+        with (
+            patch.object(loop, "time", lambda: read_time() + elapsed),
+            patch.object(loop, "slow_callback_duration", float("inf")),
+            patch.object(SimulatedLink, "disconnect", slow_disconnect),
+            self.assertRaises(transport.LampTimeout),
+        ):
+            await controller.async_refresh()
+        link, = lamp.links
+        self.assertFalse(link.is_connected)
+        self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+
+    async def test_cancelled_recovery_does_not_reopen(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"notify_error": DBusError("NotConnected", "")}]
+        lamp.disconnect_gate = asyncio.Event()
+        controller = self.make_controller(lamp, short=True)
+        task = asyncio.create_task(controller.async_refresh())
+        await asyncio.wait_for(lamp.disconnecting.wait(), 2)
+        task.cancel()
+        lamp.disconnect_gate.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        link, = lamp.links
+        self.assertFalse(link.is_connected)
+        self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+
+    async def test_two_failed_handshakes_keep_confirmed_state(self):
+        lamp = SimulatedLamp()
+        controller = self.make_controller(lamp, short=True)
+        await controller.async_refresh()
+        last = controller.state
+        lamp.kelvin = 4600
+        lamp.link_options = [{"model_reply": None}, {"model_reply": None}]
+        with self.assertRaises(transport.LampTimeout):
+            await controller.async_refresh()
+        self.assertIs(last, controller.state)
+        self.assertEqual([[p.READ_MODEL], [p.READ_MODEL]], [
+            [wire for wire, _ in link.requests] for link in lamp.links[1:]
+        ])
+        self.assertFalse(any(link.is_connected for link in lamp.links))
+
+    async def test_preflight_recovery_consumes_schedule_reconciliation_slot(self):
+        lamp = SimulatedLamp()
+        lamp.link_options = [{"model_reply": None}]
+        lamp.schedule_replies = [b"\x01" + b"\0" * 8]
+        lamp.omit_replies.add(p.WRITE_SCHEDULE)
+        controller = self.make_controller(lamp, short=True)
+        spec = p.ScheduleSpec(True, p.ScheduleMode.TURN_ON, p.Repeat.DAILY, start=time(8, 30))
+        with self.assertRaisesRegex(transport.LampUnavailable, "could not be confirmed"):
+            await controller.async_create_schedule(spec)
+        self.assertEqual([[p.READ_MODEL], [p.READ_MODEL, p.READ_SCHEDULES, p.SYNC_CLOCK, p.WRITE_SCHEDULE]], [
+            [wire for wire, _ in link.requests] for link in lamp.links
+        ])
+        self.assertFalse(any(link.is_connected for link in lamp.links))
 
     async def test_short_release_ends_notifications_before_the_next_connection(self):
         lamp = SimulatedLamp()
@@ -488,9 +686,10 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.device = SimpleNamespace(name="FL71 registered", sw_version="V2005.REG")
         self.runtime = load_runtime(self.create_client, AsyncMock(), device=self.device)
 
-    def create_client(self, hass, address, *, disconnect_on_idle=False):
+    def create_client(self, hass, address, *, disconnect_on_idle=False, known_lamp=False):
         client = transport.LampClient(
             address, self.lamp.connect, reply_timeout=0.02, disconnect_on_idle=disconnect_on_idle,
+            known_lamp=known_lamp,
         )
 
         async def cleanup():
@@ -616,6 +815,34 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(master.available)
         self.assertEqual("V2005.REG", master._attr_device_info.sw_version)
         self.assertTrue(buttons.RefreshStatusButton(controller).available)
+
+    async def test_known_lamp_retries_missing_characteristic(self):
+        self.lamp.link_options = [{"characteristic": None}]
+        controller = await self.start_short()
+        self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+        first, second = self.lamp.links
+        self.assertEqual([], first.requests)
+        self.assertEqual([(p.READ_MODEL, b""), (p.READ_STATUS, b"")], second.requests)
+        self.lamp.link_options = [{"characteristic": None}, {"characteristic": None}]
+        with self.assertRaises(transport.LampUnavailable):
+            await controller.async_refresh()
+        self.assertEqual(4, len(self.lamp.links))
+        self.assertFalse(any(link.is_connected for link in self.lamp.links))
+
+    async def test_new_probe_rejects_missing_characteristic_and_known_lamp_checks_identity(self):
+        self.lamp.link_options = [{"characteristic": None}]
+        self.assertEqual((None, "not_supported"), await self.load_config_flow()._probe(ADDRESS))
+        controller = await self.start_short()
+        for attempt, invalid in enumerate((
+            {"model_reply": b"other"},
+            {"characteristic": SimpleNamespace(service_uuid="wrong", properties=["write", "notify"])},
+            {"characteristic": SimpleNamespace(service_uuid=p.SERVICE_UUID, properties=["write"])},
+        ), start=2):
+            with self.subTest(invalid=invalid):
+                self.lamp.link_options = [invalid]
+                with self.assertRaises(transport.UnsupportedLamp):
+                    await controller.async_refresh()
+                self.assertEqual(attempt, self.lamp.connection_attempts)
 
     async def test_explicit_commands_can_start_cold_and_keep_confirmed_state_on_failure(self):
         controller = await self.start_short()

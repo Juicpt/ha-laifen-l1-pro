@@ -124,7 +124,8 @@ async def setup_entry(hass, entry: LaifenEntry) -> bool:
         else:
             registry = dr.async_get(hass)
             device = registry.async_get_device_by_identifier((DOMAIN, address.upper()), entry.entry_id)
-            controller = LampCoordinator(create_client(hass, address, disconnect_on_idle=True), dt_util.now)
+            client = create_client(hass, address, disconnect_on_idle=True, known_lamp=True)
+            controller = LampCoordinator(client, dt_util.now)
             controller.identity = LampIdentity(
                 (device.name if device else None) or entry.title, device.sw_version if device else None,
             )
