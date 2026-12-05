@@ -230,6 +230,14 @@ class LampClient:
         ):
             raise LampSessionChanged("lamp disconnected before the next request")
         await self._open()
+        if (
+            self.disconnect_on_idle and self._transaction_generation != self._generation and wire != p.READ_MODEL
+        ):
+            # FL71 expects identification before other commands on a fresh short session.
+            self._check_model(await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY))
+        return await self._exchange(wire, payload, expected)
+
+    async def _exchange(self, wire: int, payload: bytes, expected: int) -> p.Frame:
         client, char = self._client, self._characteristic
         if client is None or char is None or not client.is_connected:
             raise LampUnavailable("lamp disconnected while subscribing")
@@ -256,11 +264,14 @@ class LampClient:
             self._pending = None
             future.cancel()
 
+    @staticmethod
+    def _check_model(frame: p.Frame) -> None:
+        if frame.payload != p.MODEL:
+            raise UnsupportedLamp("device did not identify as FL71")
+
     async def identify(self) -> LampIdentity:
         async with self.transaction():
-            model = await self.request(p.READ_MODEL, b"", p.MODEL_REPLY)
-            if model.payload != p.MODEL:
-                raise UnsupportedLamp("device did not identify as FL71")
+            self._check_model(await self.request(p.READ_MODEL, b"", p.MODEL_REPLY))
             status = p.parse_status(await self.request(p.READ_STATUS, b"", p.STATUS_REPLY))
             version = await self.request(p.READ_VERSION, b"", p.VERSION_REPLY)
             try:

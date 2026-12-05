@@ -38,7 +38,7 @@ class LaifenEntity(Entity):
             model="L1 Pro (FL71)",
         )
         if identity.firmware is not None:
-            self._attr_device_info["sw_version"] = identity.firmware
+            self._attr_device_info.sw_version = identity.firmware
 
     @property
     def available(self) -> bool:

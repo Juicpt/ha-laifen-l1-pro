@@ -32,6 +32,7 @@ class SimulatedLamp:
         self.links = []
         self.connection_attempts = 0
         self.omit_replies = set()
+        self.require_model_first = False
         self.schedule_replies = []
         self.lose_schedule_reply_at = None
         self.wrote = asyncio.Event()
@@ -98,6 +99,9 @@ class SimulatedLink:
         data = b"\0"
         match wire:
             case p.READ_STATUS:
+                if self.lamp.require_model_first and self.requests[0][0] != p.READ_MODEL:
+                    self.lose_link()
+                    return
                 reply, data = p.STATUS_REPLY, self.lamp.status()
             case p.MASTER:
                 self.lamp.power = bool(payload[0])
@@ -161,7 +165,7 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         await controller.async_set_master(True)
 
         first, = lamp.links
-        self.assertEqual([0x4103, 0x0108, 0x4103], [wire for wire, _ in first.requests])
+        self.assertEqual([0x4102, 0x4103, 0x0108, 0x4103], [wire for wire, _ in first.requests])
         self.assertEqual(1, first.disconnects)
         self.assertFalse(first.is_connected)
         self.assertTrue(controller.state.power)
@@ -187,6 +191,21 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(link.is_connected)
         link.lose_link()
         self.assertIsNone(controller.state)
+
+    async def test_short_connections_identify_before_the_first_status_read(self):
+        lamp = SimulatedLamp()
+        lamp.require_model_first = True
+        controller = self.make_controller(lamp, short=True)
+        for _ in range(2):
+            try:
+                actual = await controller.async_refresh()
+            except transport.LampUnavailable as err:
+                self.fail(f"fresh short session did not complete the lamp's initial exchange: {err}")
+            self.assertEqual(4000, actual.kelvin)
+        self.assertEqual([[0x4102, 0x4103], [0x4102, 0x4103]], [
+            [wire for wire, _ in link.requests] for link in lamp.links
+        ])
+        self.assertFalse(any(link.is_connected for link in lamp.links))
 
     async def test_cancelled_request_blocks_reopen_until_released(self):
         lamp = SimulatedLamp()
@@ -277,8 +296,8 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(transport.LampError):
                         await controller.async_create_schedule(wanted)
                 first, second = lamp.links
-                self.assertEqual([0x4311, 0x0105, 0x0311], [wire for wire, _ in first.requests])
-                self.assertEqual([(0x4311, b"\xff")], second.requests)
+                self.assertEqual([0x4102, 0x4311, 0x0105, 0x0311], [wire for wire, _ in first.requests])
+                self.assertEqual([(0x4102, b""), (0x4311, b"\xff")], second.requests)
                 self.assertFalse(any(link.is_connected for link in lamp.links))
 
     async def test_acknowledged_schedule_is_verified_in_the_same_link(self):
@@ -289,15 +308,15 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         spec = p.ScheduleSpec(True, p.ScheduleMode.TURN_ON, p.Repeat.DAILY, start=time(8, 30))
         self.assertEqual(1, (await controller.async_create_schedule(spec)).id)
         link, = lamp.links
-        self.assertEqual([0x4311, 0x0105, 0x0311, 0x4311], [wire for wire, _ in link.requests])
+        self.assertEqual([0x4102, 0x4311, 0x0105, 0x0311, 0x4311], [wire for wire, _ in link.requests])
         self.assertFalse(link.is_connected)
 
     async def test_successful_schedule_ack_followed_by_link_loss_is_verified_by_read_only(self):
         record = bytes.fromhex("01010180081e0000")
         spec = p.ScheduleSpec(True, p.ScheduleMode.TURN_ON, p.Repeat.DAILY, start=time(8, 30))
         for cut, first_requests in (
-            (3, [0x4311, 0x0105, 0x0311]),
-            (4, [0x4311, 0x0105, 0x0311, 0x4311]),
+            (4, [0x4102, 0x4311, 0x0105, 0x0311]),
+            (5, [0x4102, 0x4311, 0x0105, 0x0311, 0x4311]),
         ):
             with self.subTest(cut=cut):
                 lamp = SimulatedLamp()
@@ -311,7 +330,7 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(record, actual.raw)
                 first, second = lamp.links
                 self.assertEqual(first_requests, [wire for wire, _ in first.requests])
-                self.assertEqual([(0x4311, b"\xff")], second.requests)
+                self.assertEqual([(0x4102, b""), (0x4311, b"\xff")], second.requests)
                 self.assertFalse(any(link.is_connected for link in lamp.links))
 
 
@@ -437,7 +456,9 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             "homeassistant.exceptions": SimpleNamespace(
                 HomeAssistantError=ConfigEntryError, ServiceValidationError=ValueError,
             ),
-            "homeassistant.helpers.device_registry": SimpleNamespace(CONNECTION_BLUETOOTH="bluetooth", DeviceInfo=dict),
+            "homeassistant.helpers.device_registry": SimpleNamespace(
+                CONNECTION_BLUETOOTH="bluetooth", DeviceInfo=SimpleNamespace,
+            ),
             "homeassistant.helpers.entity": helpers,
             "homeassistant.components.light": SimpleNamespace(
                 ATTR_BRIGHTNESS="brightness", ATTR_WHITE="white",
@@ -512,7 +533,9 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("V2005.REG", controller.identity.firmware)
         self.assertIn(self.runtime.Platform.BUTTON, self.hass.config_entries.async_forward_entry_setups.call_args.args[1])
         lights, _, buttons = self.load_entities(button=True)
-        self.assertTrue(lights.MasterLight(controller).available)
+        master = lights.MasterLight(controller)
+        self.assertTrue(master.available)
+        self.assertEqual("V2005.REG", master._attr_device_info.sw_version)
         self.assertTrue(buttons.RefreshStatusButton(controller).available)
 
     async def test_explicit_commands_can_start_cold_and_keep_confirmed_state_on_failure(self):
@@ -529,7 +552,7 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         await refresh.async_press()
         self.assertEqual(4600, controller.state.kelvin)
         self.assertEqual(2, len(self.lamp.links))
-        self.assertEqual([0x4103, 0x7005], [wire for wire, _ in self.lamp.links[-1].requests])
+        self.assertEqual([0x4102, 0x4103, 0x7005], [wire for wire, _ in self.lamp.links[-1].requests])
         self.assertFalse(self.lamp.links[-1].is_connected)
         self.lamp.occupied = True
         with self.assertRaises(ConfigEntryError) as error:
@@ -545,24 +568,30 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(master.is_on)
         self.lamp.power = True
         await master.async_toggle()
-        self.assertEqual([(0x4103, b""), (0x0108, b"\0"), (0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertEqual(
+            [(0x4102, b""), (0x4103, b""), (0x0108, b"\0"), (0x4103, b"")],
+            self.lamp.links[-1].requests,
+        )
 
         master.hass = SimpleNamespace(profile={"brightness": 0})
         await master.async_toggle()
-        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertEqual([(0x4102, b""), (0x4103, b"")], self.lamp.links[-1].requests)
         zone = lights.ZoneLight(controller, Zone.UPPER)
         self.lamp.power = True
         await zone.async_toggle()
         self.assertFalse(self.lamp.upper_on)
         zone.hass = master.hass
         await zone.async_toggle()
-        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertEqual([(0x4102, b""), (0x4103, b"")], self.lamp.links[-1].requests)
 
         key_sound = switches.FeatureSwitch(controller, Setting.KEY_SOUND)
         self.assertTrue(key_sound.is_on)
         self.lamp.key_sound = False
         await key_sound.async_toggle()
-        self.assertEqual([(0x4103, b""), (0x030B, b"\x01"), (0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertEqual(
+            [(0x4102, b""), (0x4103, b""), (0x030B, b"\x01"), (0x4103, b"")],
+            self.lamp.links[-1].requests,
+        )
 
     async def test_failed_reload_stops_runtime_before_replacing_it(self):
         self.entry.options = {}
@@ -660,7 +689,7 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         first_due.set_result(None)
         seconds, _ = await clock.next()
         self.assertEqual(60, seconds)
-        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+        self.assertEqual([(0x4102, b""), (0x4103, b"")], self.lamp.links[-1].requests)
         self.assertFalse(self.lamp.links[-1].is_connected)
 
     async def test_explicit_action_follows_inflight_poll(self):
