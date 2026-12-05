@@ -267,6 +267,43 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(p.READ_MODEL, b"")], link.requests)
         self.assertFalse(link.is_connected)
 
+    async def test_expired_short_handshake_stops_before_the_next_write(self):
+        for boundary, expected in (("subscribed", []), ("model reply", [(p.READ_MODEL, b"")])):
+            with self.subTest(boundary=boundary):
+                lamp = SimulatedLamp()
+                controller = self.make_controller(lamp, short=True)
+                loop = asyncio.get_running_loop()
+                read_time = loop.time
+                elapsed = 0
+                subscribe = SimulatedLink.start_notify
+                write = SimulatedLink.write_gatt_char
+
+                async def start_notify(link, characteristic, receive):
+                    nonlocal elapsed
+                    await subscribe(link, characteristic, receive)
+                    if boundary == "subscribed":
+                        elapsed = 19
+
+                async def write_gatt_char(link, characteristic, packet, *, response):
+                    nonlocal elapsed
+                    await write(link, characteristic, packet, response=response)
+                    if boundary == "model reply" and link.requests[-1][0] == p.READ_MODEL:
+                        # C102 is already buffered. No suspension delivers the timeout callback.
+                        elapsed = 19
+
+                with (
+                    patch.object(loop, "time", lambda: read_time() + elapsed),
+                    patch.object(loop, "slow_callback_duration", float("inf")),
+                    patch.object(SimulatedLink, "start_notify", start_notify),
+                    patch.object(SimulatedLink, "write_gatt_char", write_gatt_char),
+                    self.assertRaises(transport.LampTimeout),
+                ):
+                    await controller.async_refresh()
+                link, = lamp.links
+                self.assertEqual(expected, link.requests)
+                self.assertFalse(link.is_connected)
+                self.assertIsNone(controller.state)
+
     async def test_short_model_write_not_connected_recovers_once(self):
         lamp = SimulatedLamp()
         lamp.link_options = [{"write_errors": {p.READ_MODEL: DBusError("Failed", "Not connected")}}]
@@ -470,7 +507,7 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(lamp.links))
         lamp.write_gate.set()
         lamp.disconnect_gate.set()
-        with self.assertRaises(asyncio.CancelledError):
+        with self.assertLogs(transport.__name__, level="WARNING"), self.assertRaises(asyncio.CancelledError):
             await first
         with self.assertRaises(transport.LampReleaseError):
             await second
@@ -828,6 +865,54 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             await controller.async_refresh()
         self.assertEqual(4, len(self.lamp.links))
         self.assertFalse(any(link.is_connected for link in self.lamp.links))
+
+    async def test_create_schedule_action_reports_unconfirmed_write(self):
+        await self.start_short()
+        self.entry.state = "loaded"
+        self.entry.domain = "laifen_l1_pro"
+        self.hass.config_entries.async_get_entry = Mock(return_value=self.entry)
+        registry = Mock()
+        registry.async_get.return_value.async_get.return_value = SimpleNamespace(config_entry_id=self.entry.entry_id)
+        stubs = {
+            "probatio": SimpleNamespace(Schema=dict, Required=str, Optional=str, In=list),
+            "homeassistant.config_entries": SimpleNamespace(ConfigEntryState=SimpleNamespace(LOADED=self.entry.state)),
+            "homeassistant.core": SimpleNamespace(SupportsResponse=Mock()),
+            "homeassistant.exceptions": SimpleNamespace(
+                HomeAssistantError=ConfigEntryError, ServiceValidationError=ValueError,
+            ),
+            "homeassistant.helpers": SimpleNamespace(
+                config_validation=Mock(time=time.fromisoformat), device_registry=registry,
+            ),
+            "homeassistant.helpers.device_registry": SimpleNamespace(CONNECTION_BLUETOOTH="bluetooth", DeviceInfo=dict),
+            "homeassistant.helpers.entity": SimpleNamespace(Entity=Entity),
+        }
+        stubs["custom_components.laifen_l1_pro.entity"] = load_component("entity", stubs)
+        services = load_component("services", stubs)
+        self.hass.services = Mock()
+        services.register_schedule_actions(self.hass)
+        handlers = {name: fn for (_, name, fn), _ in self.hass.services.async_register.call_args_list}
+        call = SimpleNamespace(
+            data={"device_id": "test-lamp", "enabled": True, "mode": "turn_on", "repeat": "daily", "start": "08:30"},
+            return_response=False,
+        )
+        self.lamp.link_options = [{"model_reply": None}]
+        self.lamp.schedule_replies = [b"\x01" + b"\0" * 8]
+        self.lamp.omit_replies.add(p.WRITE_SCHEDULE)
+        with self.assertRaises(ConfigEntryError) as error:
+            await handlers["create_schedule"](call)
+        self.assertEqual("schedule_change_unconfirmed", error.exception.translation_key)
+        self.assertEqual(2, self.lamp.connection_attempts)
+        self.assertEqual(1, sum(wire == p.WRITE_SCHEDULE for link in self.lamp.links for wire, _ in link.requests))
+
+        # Cleanup failure after a write, then again before a subsequent action can write.
+        self.lamp.reject_release = True
+        self.lamp.schedule_replies = [b"\x01" + b"\0" * 8]
+        for _ in range(2):
+            with self.assertRaises(ConfigEntryError) as error:
+                await handlers["create_schedule"](call)
+            self.assertEqual("bluetooth_release_failed", error.exception.translation_key)
+            self.assertEqual(3, self.lamp.connection_attempts)
+            self.assertEqual(1, sum(wire == p.WRITE_SCHEDULE for wire, _ in self.lamp.links[-1].requests))
 
     async def test_new_probe_rejects_missing_characteristic_and_known_lamp_checks_identity(self):
         self.lamp.link_options = [{"characteristic": None}]

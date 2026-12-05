@@ -5,6 +5,7 @@ from homeassistant.helpers.entity import Entity
 
 from .client import LampError, LampReleaseError, LampUnavailable
 from .const import DOMAIN
+from .coordinator import ScheduleChangeUnconfirmed
 
 
 async def run_command(operation):
@@ -14,6 +15,8 @@ async def run_command(operation):
         raise ServiceValidationError(str(err)) from err
     except LampReleaseError as err:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="bluetooth_release_failed") from err
+    except ScheduleChangeUnconfirmed as err:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="schedule_change_unconfirmed") from err
     except LampUnavailable as err:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="bluetooth_connection_failed") from err
     except LampError as err:

@@ -47,6 +47,13 @@ class _UnconfirmedState(LampError):
     """The lamp acknowledged the write but kept reporting a different state."""
 
 
+class ScheduleChangeUnconfirmed(LampUnavailable):
+    """A schedule write was sent but its result could not be verified."""
+
+    def __init__(self) -> None:
+        super().__init__("the schedule change could not be confirmed by the lamp")
+
+
 class LampCoordinator:
     def __init__(self, client: LampClient, clock: Callable[[], datetime] = datetime.now) -> None:
         self.client = client
@@ -295,7 +302,12 @@ class LampCoordinator:
             return await self._read_faults()
 
     async def _read_schedules(self, *, reconcile: bool = False) -> p.ScheduleTable:
-        reply = await self.client.request(p.READ_SCHEDULES, b"\xff", p.SCHEDULES_REPLY, reconcile=reconcile)
+        try:
+            reply = await self.client.request(p.READ_SCHEDULES, b"\xff", p.SCHEDULES_REPLY, reconcile=reconcile)
+        except LampUnavailable as err:
+            if reconcile:
+                raise ScheduleChangeUnconfirmed from err
+            raise
         return p.parse_schedules(reply)
 
     async def async_get_schedules(self) -> p.ScheduleTable:
@@ -341,7 +353,7 @@ class LampCoordinator:
                 return actual
             if short and reconnecting:
                 break
-        raise LampError("the schedule change could not be confirmed by the lamp")
+        raise ScheduleChangeUnconfirmed
 
     async def _save_schedule(self, before, schedule_id, spec):
         payload = spec.encode(schedule_id)

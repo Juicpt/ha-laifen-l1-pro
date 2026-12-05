@@ -47,6 +47,9 @@
     }
   },
   "exceptions": {
+    "schedule_change_unconfirmed": {
+      "message": "灯具可能已应用此次定时更改。请先运行“查询灯具定时”核对列表，再决定是否重试。"
+    },
     "bluetooth_connection_failed": {
       "message": "未能读取或控制灯具。确认灯具在蓝牙范围内，若徕芬 App 已连灯，请先断开 App 再试。"
     },

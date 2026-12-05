@@ -238,14 +238,20 @@ class LampClient:
         if self._short_sessions >= _MAX_SHORT_SESSIONS:
             raise _ShortSessionBudgetExhausted("FL71 short-session connection allowance exhausted")
 
-        while True:
+        def check_deadline() -> None:
+            # An already-ready awaitable can resume before asyncio delivers the timeout callback.
             if loop.time() >= deadline:
-                raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out")
-            self._short_sessions += 1
+                raise TimeoutError
+
+        while True:
             try:
                 async with asyncio.timeout_at(deadline):
+                    check_deadline()
+                    self._short_sessions += 1
                     await self._open()
+                    check_deadline()
                     model = await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY)
+                    check_deadline()
                     self._check_model(model)
                     return model
             except (_LinkUnavailable, _ReplyTimeout):
@@ -305,12 +311,7 @@ class LampClient:
             raise LampSessionChanged("lamp disconnected before the next request")
         if self.disconnect_on_idle:
             if session_changed:
-                try:
-                    model = await self._start_short_session()
-                except _ShortSessionBudgetExhausted as err:
-                    if reconcile:
-                        raise LampUnavailable("the schedule change could not be confirmed by the lamp") from err
-                    raise
+                model = await self._start_short_session()
                 if (wire, payload, expected) == (p.READ_MODEL, b"", p.MODEL_REPLY):
                     return model
         else:

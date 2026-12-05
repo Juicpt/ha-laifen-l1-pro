@@ -47,6 +47,9 @@
     }
   },
   "exceptions": {
+    "schedule_change_unconfirmed": {
+      "message": "The lamp may have applied the schedule change. Use the Read schedules action to check the list before retrying."
+    },
     "bluetooth_connection_failed": {
       "message": "The lamp did not respond. Check Bluetooth range and disconnect the Laifen app from the lamp before retrying."
     },
