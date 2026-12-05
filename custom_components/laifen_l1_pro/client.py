@@ -31,6 +31,10 @@ class LampTimeout(LampUnavailable):
     """A transport write or application reply timed out."""
 
 
+class LampReleaseError(LampError):
+    """The adapter still owns a connection after bounded cleanup."""
+
+
 class UnsupportedLamp(LampError):
     """The device does not identify as an FL71."""
 
@@ -49,18 +53,25 @@ class LampClient:
         *,
         on_state: Callable[[p.LampState | None], None] | None = None,
         reply_timeout: float = 2.5,
+        disconnect_on_idle: bool = False,
     ) -> None:
         self.address = address.upper()
         self.state: p.LampState | None = None
         self.on_state = on_state
         self._connect = connect
         self._reply_timeout = reply_timeout
+        self._disconnect_on_idle = disconnect_on_idle
+        self._closed = False
         self._lock = asyncio.Lock()
         self._client = None
         self._characteristic = None
         self._generation = 0
         self._transaction_generation: int | None = None
         self._pending: tuple[int, asyncio.Future[p.Frame | None]] | None = None
+
+    @property
+    def disconnect_on_idle(self) -> bool:
+        return self._disconnect_on_idle
 
     def _publish(self, state: p.LampState | None) -> None:
         if self.state == state:
@@ -96,26 +107,62 @@ class LampClient:
             future = self._pending[1]
             if not future.done():
                 future.set_result(None)
-        self._publish(None)
+        if not self.disconnect_on_idle:
+            self._publish(None)
 
-    async def _drop(self) -> None:
-        client = self._client
-        self._lost(self._generation)
-        if client is not None and client.is_connected:
+    @staticmethod
+    async def _disconnect(client: BleakClient) -> None:
+        for _ in range(2):
+            if not client.is_connected:
+                return
             try:
                 async with asyncio.timeout(5):
                     await client.disconnect()
             except Exception:
                 _LOGGER.debug("Closing FL71 connection failed", exc_info=True)
 
-    async def _open(self) -> None:
-        if self._client is not None and self._client.is_connected:
+    async def _drop(self) -> None:
+        client = self._client
+        if client is None:
             return
+        self._lost(self._generation)
+        if not client.is_connected:
+            return
+
+        # Finish disconnecting before handing the request lock to another caller.
+        cleanup = asyncio.create_task(self._disconnect(client))
+        cancelled = False
+        try:
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    cancelled = True
+            cleanup.result()
+        finally:
+            if client.is_connected:
+                self._client = client
+
+        if cancelled:
+            raise asyncio.CancelledError
+        if client.is_connected:
+            raise LampReleaseError("could not release the previous FL71 Bluetooth connection")
+
+    async def _open(self) -> None:
+        if self._client is not None and self._characteristic is not None and self._client.is_connected:
+            return
+        if self._closed:
+            raise LampUnavailable("the FL71 integration is no longer active")
         await self._drop()
         generation = self._generation
+
+        def disconnected(connection):
+            if self._client is connection and not connection.is_connected:
+                self._lost(generation)
+
         try:
             async with asyncio.timeout(18):
-                client = await self._connect(lambda _: self._lost(generation))
+                client = await self._connect(disconnected)
                 self._client = client
                 char = client.services.get_characteristic(p.CHARACTERISTIC_UUID)
                 if (
@@ -127,7 +174,7 @@ class LampClient:
                 # Allow the FL71 GATT server to settle on a newly opened link.
                 await asyncio.sleep(0.25)
                 await client.start_notify(char, lambda _, data: self._receive(generation, data))
-        except (asyncio.CancelledError, LampError):
+        except LampError:
             await self._drop()
             raise
         except TimeoutError as err:
@@ -140,10 +187,26 @@ class LampClient:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[LampClient]:
         async with self._lock:
+            if self._closed:
+                raise LampUnavailable("the FL71 integration is no longer active")
+            release = self.disconnect_on_idle
             try:
                 yield self
+            except LampReleaseError:
+                release = False
+                raise
+            except asyncio.CancelledError:
+                release = False
+                if self._characteristic is not None:
+                    try:
+                        await self._drop()
+                    except LampReleaseError:
+                        _LOGGER.warning("Could not release FL71 Bluetooth after cancellation")
+                raise
             finally:
                 self._transaction_generation = None
+                if release:
+                    await self._drop()
 
     async def request(
         self, wire: int, payload: bytes, expected: int, *, reconcile: bool = False,
@@ -175,9 +238,6 @@ class LampClient:
         except TimeoutError as err:
             await self._drop()
             raise LampTimeout(f"no reply for {wire:04X}") from err
-        except asyncio.CancelledError:
-            await self._drop()
-            raise
         except LampError:
             raise
         except Exception as err:
@@ -203,5 +263,6 @@ class LampClient:
             return LampIdentity(status.name, firmware)
 
     async def close(self) -> None:
+        self._closed = True
         async with self._lock:
             await self._drop()

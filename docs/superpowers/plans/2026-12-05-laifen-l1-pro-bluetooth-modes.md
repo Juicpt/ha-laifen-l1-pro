@@ -39,7 +39,7 @@
 
 运行文件位于 `custom_components/laifen_l1_pro/`。每个实现提交前运行 `git diff --check` 和 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro`，按 `AGENTS.md` 只暂存本阶段文件，检查 `git diff --cached` 和 `git diff --cached --check`。
 
-### 任务 1 · GATT 短连事务与清理
+### Task 1 · GATT 短连事务与清理
 
 **文件**　修改 `custom_components/laifen_l1_pro/{client,adapter,coordinator}.py`，新建 `tests/test_connection_modes.py`。
 
@@ -58,7 +58,7 @@
 - [ ] **Green**　在 `LampCoordinator._write_schedule` 用当前表分配或校验 ID，发送一次定时写入。短连模式只在已发送的写入结果含糊时允许一次只读补连，先确认前一条链接已释放，再读 `p.READ_SCHEDULES`。补连读失败或目标、容量及其他条目的比对失败即报告错误。保留正常 ACK 后同会话的回读，以及持续模式原有的核对路径。
 - [ ] **验证和提交**　重跑任务测试及 `uv run --no-project --python 3.14.10 python -m unittest discover -s tests -p "test_bluetooth_startup.py"`，两组应为 `OK`。通过阶段检查后提交 `feat(bluetooth): add FL71 short-lived transactions`。
 
-### 任务 2 · 持续连接、按需短连与手动刷新
+### Task 2 · 持续连接、按需短连与手动刷新
 
 **文件**　修改 `custom_components/laifen_l1_pro/{client,const,config_flow,runtime,coordinator,entity,light,switch}.py`、`custom_components/laifen_l1_pro/{strings.json,translations/en.json,translations/zh-Hans.json}` 和 `README.md`。新建 `custom_components/laifen_l1_pro/button.py`，扩充 `tests/{test_connection_modes,test_bluetooth_startup}.py`。
 
@@ -80,7 +80,7 @@
 - [ ] **Green**　在 `button.py` 注册三种模式共用的配置类按钮 `refresh_status`，通过 `run_command(controller.async_refresh(include_faults=True))` 在一条连接刷新灯光并尝试读取诊断。两种短连中允许无缓存的可写实体调用动作，未知属性仍用 `None`。沿用 `<address>_<key>` 和设备标识，未知的固件字段从 `DeviceInfo` 省略。新增 `options.step.init.data.connection_mode`、`selector.connection_mode.options`、`entity.button.refresh_status.name` 和 `exceptions.bluetooth_connection_failed`、`exceptions.bluetooth_release_failed` 的中英文翻译。连接错误提示检查灯的距离或先释放 App，释放错误提示重载失败时重启 HA。README 简述模式及刷新入口，核对 `services.yaml` 中现有服务，刷新使用原生 `button.press`。
 - [ ] **验证和提交**　两组新增和启动回归测试都应为 `OK`。阶段检查通过后提交 `feat(ha): add on-demand FL71 connections and manual refresh`。
 
-### 任务 3 · 间隔式短连与自动化回读
+### Task 3 · 间隔式短连与自动化回读
 
 **文件**　修改 `custom_components/laifen_l1_pro/{client,const,config_flow,coordinator,runtime}.py`、`custom_components/laifen_l1_pro/{strings.json,translations/en.json,translations/zh-Hans.json}`、`README.md`、`AGENTS.md` 和 `tests/test_connection_modes.py`。
 

@@ -282,17 +282,20 @@ class LampCoordinator:
 
     async def _write_schedule(self, before, schedule_id, wire, payload, desired):
         # A lost ACK is ambiguous. Check the actual slot instead of resending the write.
+        lost_ack = False
         try:
             await self._ack(wire, payload)
         except LampSessionChanged:
             raise
         except LampUnavailable:
-            pass
+            lost_ack = True
+        delays = (0,) if self.client.disconnect_on_idle and lost_ack else (0, 0.12, 0.25)
+        reconcile = not self.client.disconnect_on_idle or lost_ack
         protected = sorted(record.raw for record in before.records if record.id != schedule_id)
-        for delay in (0, 0.12, 0.25):
+        for delay in delays:
             if delay:
                 await asyncio.sleep(delay)
-            after = await self._read_schedules(reconcile=True)
+            after = await self._read_schedules(reconcile=reconcile)
             other = sorted(record.raw for record in after.records if record.id != schedule_id)
             if before.capacity != after.capacity or protected != other:
                 raise LampError("other schedules changed during the operation")
