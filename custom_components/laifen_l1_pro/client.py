@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from bleak.backends.characteristic import BleakGATTCharacteristic
 
 _LOGGER = logging.getLogger(__name__)
+_SHORT_SESSION_TIMEOUT = 18
+_MAX_SHORT_SESSIONS = 2
 type Connect = Callable[[Callable[["BleakClient"], None]], Awaitable["BleakClient"]]
 
 
@@ -30,6 +32,10 @@ class LampSessionChanged(LampUnavailable):
 
 class LampTimeout(LampUnavailable):
     """A transport write or application reply timed out."""
+
+
+class _ShortSessionBudgetExhausted(LampTimeout):
+    """The transaction has no time or allowance to prepare another connection."""
 
 
 class LampReleaseError(LampError):
@@ -70,6 +76,8 @@ class LampClient:
         self._subscribed = False
         self._generation = 0
         self._transaction_generation: int | None = None
+        self._short_session_deadline: float | None = None
+        self._short_sessions = 0
         self._pending: tuple[int, asyncio.Future[p.Frame | None]] | None = None
 
     @property
@@ -196,6 +204,30 @@ class LampClient:
             await self._drop()
             raise LampUnavailable(f"could not subscribe to the lamp ({err})") from err
 
+    async def _start_short_session(self) -> p.Frame:
+        loop = asyncio.get_running_loop()
+        if self._short_session_deadline is None:
+            self._short_session_deadline = loop.time() + _SHORT_SESSION_TIMEOUT
+        deadline = self._short_session_deadline
+        if loop.time() >= deadline:
+            raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out")
+        if self._short_sessions >= _MAX_SHORT_SESSIONS:
+            raise _ShortSessionBudgetExhausted("FL71 short-session connection allowance exhausted")
+
+        self._short_sessions += 1
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._open()
+                model = await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY)
+                self._check_model(model)
+        except TimeoutError as err:
+            await self._drop()
+            raise _ShortSessionBudgetExhausted("FL71 short-session preparation timed out") from err
+        except UnsupportedLamp:
+            await self._drop()
+            raise
+        return model
+
     @asynccontextmanager
     async def transaction(self, *, skip_if_busy: bool = False) -> AsyncIterator[LampClient | None]:
         # A waiter still owns its place even during the lock handoff.
@@ -223,6 +255,8 @@ class LampClient:
                     raise
                 finally:
                     self._transaction_generation = None
+                    self._short_session_deadline = None
+                    self._short_sessions = 0
                     if release:
                         await self._drop()
         finally:
@@ -232,20 +266,24 @@ class LampClient:
         self, wire: int, payload: bytes, expected: int, *, reconcile: bool = False,
     ) -> p.Frame:
         """Write once. Only readback of an ambiguous result can reconnect in a transaction."""
-        if (
-            self._transaction_generation is not None and not reconcile
-            and (
-                self._transaction_generation != self._generation
-                or self._client is None or not self._client.is_connected
-            )
-        ):
+        session_changed = (
+            self._transaction_generation != self._generation
+            or self._client is None or not self._client.is_connected
+        )
+        if self._transaction_generation is not None and not reconcile and session_changed:
             raise LampSessionChanged("lamp disconnected before the next request")
-        await self._open()
-        if (
-            self.disconnect_on_idle and self._transaction_generation != self._generation and wire != p.READ_MODEL
-        ):
-            # FL71 expects identification before other commands on a fresh short session.
-            self._check_model(await self._exchange(p.READ_MODEL, b"", p.MODEL_REPLY))
+        if self.disconnect_on_idle:
+            if session_changed:
+                try:
+                    model = await self._start_short_session()
+                except _ShortSessionBudgetExhausted as err:
+                    if reconcile:
+                        raise LampUnavailable("the schedule change could not be confirmed by the lamp") from err
+                    raise
+                if (wire, payload, expected) == (p.READ_MODEL, b"", p.MODEL_REPLY):
+                    return model
+        else:
+            await self._open()
         return await self._exchange(wire, payload, expected)
 
     async def _exchange(self, wire: int, payload: bytes, expected: int) -> p.Frame:

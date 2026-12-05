@@ -5,7 +5,7 @@ from functools import reduce
 from operator import xor
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.laifen_l1_pro import client as transport, protocol as p
 from custom_components.laifen_l1_pro.coordinator import LampCoordinator, Setting, Zone
@@ -219,6 +219,30 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertFalse(any(link.is_connected for link in lamp.links))
 
+        identity = await controller.client.identify()
+        self.assertEqual("V2005.TEST", identity.firmware)
+        self.assertEqual(
+            [(p.READ_MODEL, b""), (p.READ_STATUS, b""), (p.READ_VERSION, b"")],
+            lamp.links[-1].requests,
+        )
+        self.assertFalse(lamp.links[-1].is_connected)
+
+    async def test_short_start_budget_includes_first_model_reply(self):
+        lamp = SimulatedLamp()
+        lamp.write_gate = asyncio.Event()
+        controller = self.make_controller(lamp, short=True)
+
+        with patch.object(transport, "_SHORT_SESSION_TIMEOUT", 1, create=True):
+            try:
+                with self.assertRaises(transport.LampTimeout):
+                    await asyncio.wait_for(controller.async_refresh(), 3)
+            except TimeoutError:
+                self.fail("the model query outlasted the short-session deadline")
+
+        link, = lamp.links
+        self.assertEqual([(p.READ_MODEL, b"")], link.requests)
+        self.assertFalse(link.is_connected)
+
     async def test_short_release_ends_notifications_before_the_next_connection(self):
         lamp = SimulatedLamp()
         lamp.require_clean_subscription = True
@@ -324,6 +348,36 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([0x4102, 0x4311, 0x0105, 0x0311], [wire for wire, _ in first.requests])
                 self.assertEqual([(0x4102, b""), (0x4311, b"\xff")], second.requests)
                 self.assertFalse(any(link.is_connected for link in lamp.links))
+
+    async def test_schedule_reconciliation_respects_the_original_deadline(self):
+        lamp = SimulatedLamp()
+        record = bytes.fromhex("01010180081e0000")
+        lamp.schedule_replies = [b"\x01" + b"\0" * 8, b"\x01" + record]
+        lamp.omit_replies.add(p.WRITE_SCHEDULE)
+        controller = self.make_controller(lamp, short=True)
+        spec = p.ScheduleSpec(True, p.ScheduleMode.TURN_ON, p.Repeat.DAILY, start=time(8, 30))
+        loop = asyncio.get_running_loop()
+        read_time = loop.time
+        elapsed = 0
+        write = SimulatedLink.write_gatt_char
+
+        async def elapse_after_schedule_write(link, characteristic, packet, *, response):
+            nonlocal elapsed
+            await write(link, characteristic, packet, response=response)
+            if link.requests[-1][0] == p.WRITE_SCHEDULE:
+                elapsed = 19
+
+        with (
+            patch.object(loop, "time", lambda: read_time() + elapsed),
+            patch.object(loop, "slow_callback_duration", float("inf")),
+            patch.object(SimulatedLink, "write_gatt_char", elapse_after_schedule_write),
+            self.assertRaisesRegex(transport.LampError, "could not be confirmed"),
+        ):
+            await controller.async_create_schedule(spec)
+
+        link, = lamp.links
+        self.assertEqual(1, sum(wire == p.WRITE_SCHEDULE for wire, _ in link.requests))
+        self.assertFalse(link.is_connected)
 
     async def test_acknowledged_schedule_is_verified_in_the_same_link(self):
         lamp = SimulatedLamp()
