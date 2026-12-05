@@ -10,6 +10,7 @@ from . import protocol as p
 
 if TYPE_CHECKING:
     from bleak import BleakClient
+    from bleak.backends.characteristic import BleakGATTCharacteristic
 
 _LOGGER = logging.getLogger(__name__)
 type Connect = Callable[[Callable[["BleakClient"], None]], Awaitable["BleakClient"]]
@@ -66,6 +67,7 @@ class LampClient:
         self._transactions = 0
         self._client = None
         self._characteristic = None
+        self._subscribed = False
         self._generation = 0
         self._transaction_generation: int | None = None
         self._pending: tuple[int, asyncio.Future[p.Frame | None]] | None = None
@@ -104,6 +106,7 @@ class LampClient:
             return
         self._generation += 1
         self._client = self._characteristic = None
+        self._subscribed = False
         if self._pending is not None:
             future = self._pending[1]
             if not future.done():
@@ -112,7 +115,13 @@ class LampClient:
             self._publish(None)
 
     @staticmethod
-    async def _disconnect(client: BleakClient) -> None:
+    async def _disconnect(client: BleakClient, characteristic: BleakGATTCharacteristic | None) -> None:
+        if characteristic is not None and client.is_connected:
+            try:
+                async with asyncio.timeout(2):
+                    await client.stop_notify(characteristic)
+            except Exception:
+                _LOGGER.debug("Stopping FL71 notifications failed", exc_info=True)
         for _ in range(2):
             if not client.is_connected:
                 return
@@ -126,12 +135,13 @@ class LampClient:
         client = self._client
         if client is None:
             return
+        characteristic = self._characteristic if self._subscribed else None
         self._lost(self._generation)
         if not client.is_connected:
             return
 
         # Finish disconnecting before handing the request lock to another caller.
-        cleanup = asyncio.create_task(self._disconnect(client))
+        cleanup = asyncio.create_task(self._disconnect(client, characteristic))
         cancelled = False
         try:
             while not cleanup.done():
@@ -172,9 +182,10 @@ class LampClient:
                 ):
                     raise UnsupportedLamp("missing FF01/FF02 write/notify characteristic")
                 self._characteristic = char
-                # BlueZ can resolve cached services before the FL71 is ready on a short reconnect.
-                await asyncio.sleep(0.5 if self.disconnect_on_idle else 0.25)
+                # Allow the FL71 GATT server to settle on a newly opened link.
+                await asyncio.sleep(0.25)
                 await client.start_notify(char, lambda _, data: self._receive(generation, data))
+                self._subscribed = self._client is client
         except LampError:
             await self._drop()
             raise

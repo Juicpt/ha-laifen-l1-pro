@@ -86,6 +86,9 @@ class SimulatedLink:
     async def start_notify(self, characteristic, receive):
         self._receive = receive
 
+    async def stop_notify(self, characteristic):
+        self._receive = None
+
     async def write_gatt_char(self, characteristic, packet, *, response):
         wire = int.from_bytes(packet[1:3], "big")
         self.requests.append(wire)

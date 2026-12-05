@@ -5,7 +5,7 @@ from functools import reduce
 from operator import xor
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 from custom_components.laifen_l1_pro import client as transport, protocol as p
 from custom_components.laifen_l1_pro.coordinator import LampCoordinator, Setting, Zone
@@ -33,6 +33,8 @@ class SimulatedLamp:
         self.connection_attempts = 0
         self.omit_replies = set()
         self.require_model_first = False
+        self.require_clean_subscription = False
+        self.stale_subscription = False
         self.schedule_replies = []
         self.lose_schedule_reply_at = None
         self.wrote = asyncio.Event()
@@ -71,12 +73,17 @@ class SimulatedLink:
         self.disconnects = 0
         self.requests = []
         self.receive = None
+        self.stopped_notifications = 0
 
     def get_characteristic(self, uuid):
         return self.characteristic if uuid == p.CHARACTERISTIC_UUID else None
 
     async def start_notify(self, characteristic, receive):
         self.receive = receive
+
+    async def stop_notify(self, characteristic):
+        assert characteristic is self.characteristic and self.is_connected
+        self.stopped_notifications += 1
 
     def notify(self, wire, payload):
         frame = b"\x5a" + wire.to_bytes(2, "big") + b"\0" + len(payload).to_bytes(2, "big") + payload
@@ -90,6 +97,9 @@ class SimulatedLink:
         self.lamp.wrote.set()
         if self.lamp.write_gate is not None:
             await self.lamp.write_gate.wait()
+        if self.lamp.stale_subscription:
+            self.lose_link()
+            return
         lose_schedule_reply = self is self.lamp.links[0] and len(self.requests) == self.lamp.lose_schedule_reply_at
         if lose_schedule_reply and wire == p.READ_SCHEDULES:
             self.lose_link()
@@ -139,6 +149,8 @@ class SimulatedLink:
             await self.lamp.disconnect_gate.wait()
         if self.lamp.reject_release:
             raise OSError("adapter still connected")
+        if self.lamp.require_clean_subscription and self.receive and not self.stopped_notifications:
+            self.lamp.stale_subscription = True
         self.lose_link()
 
 
@@ -207,34 +219,18 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertFalse(any(link.is_connected for link in lamp.links))
 
-    async def test_cached_gatt_resolution_still_allows_the_short_link_to_settle(self):
+    async def test_short_release_ends_notifications_before_the_next_connection(self):
         lamp = SimulatedLamp()
+        lamp.require_clean_subscription = True
         controller = self.make_controller(lamp, short=True)
-        elapsed = 0.0
-        real_sleep = asyncio.sleep
-        write = SimulatedLink.write_gatt_char
-
-        async def advance(seconds):
-            nonlocal elapsed
-            elapsed += seconds
-            await real_sleep(0)
-
-        async def write_when_ready(link, characteristic, data, *, response):
-            if elapsed < 0.4:
-                link.lose_link()
-                return
-            await write(link, characteristic, data, response=response)
-
-        with (
-            patch.object(transport.asyncio, "sleep", advance),
-            patch.object(SimulatedLink, "write_gatt_char", write_when_ready),
-        ):
-            try:
-                state = await controller.async_refresh()
-            except transport.LampUnavailable as err:
-                self.fail(f"the first command reached the lamp before the link was ready: {err}")
+        self.assertEqual(4000, (await controller.async_refresh()).kelvin)
+        try:
+            state = await controller.async_refresh()
+        except transport.LampUnavailable as err:
+            self.fail(f"the prior notification subscription interfered with the next connection: {err}")
         self.assertEqual(4000, state.kelvin)
-        self.assertFalse(lamp.links[0].is_connected)
+        self.assertEqual([1, 1], [link.stopped_notifications for link in lamp.links])
+        self.assertFalse(any(link.is_connected for link in lamp.links))
 
     async def test_cancelled_request_blocks_reopen_until_released(self):
         lamp = SimulatedLamp()
