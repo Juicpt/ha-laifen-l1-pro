@@ -16,6 +16,7 @@
       }
     },
     "error": {
+      "bluetooth_release_failed": "The previous Bluetooth connection could not be released. Retry, or restart Home Assistant if the problem persists.",
       "not_supported": "The device did not identify as a Laifen L1 Pro (FL71).",
       "cannot_connect": "The lamp did not respond. Check power, range, and any active phone connection.",
       "invalid_address": "Enter a Bluetooth address such as AA:BB:CC:DD:EE:FF."

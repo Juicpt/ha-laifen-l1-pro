@@ -45,6 +45,7 @@ class LampRuntime:
             self.remove_stop_listener = None
 
     async def stop(self, _event) -> None:
+        self.remove_stop_listener = None
         try:
             await self.close()
         except LampReleaseError:

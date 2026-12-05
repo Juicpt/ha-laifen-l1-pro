@@ -310,21 +310,26 @@ class LampCoordinator:
         return schedule
 
     async def _write_schedule(self, before, schedule_id, wire, payload, desired):
-        # A lost ACK is ambiguous. Check the actual slot instead of resending the write.
-        lost_ack = False
+        # Check the actual slot instead of resending a write after losing its link.
+        short = self.client.disconnect_on_idle
+        reconnecting = False
         try:
             await self._ack(wire, payload)
         except LampSessionChanged:
             raise
         except LampUnavailable:
-            lost_ack = True
-        delays = (0,) if self.client.disconnect_on_idle and lost_ack else (0, 0.12, 0.25)
-        reconcile = not self.client.disconnect_on_idle or lost_ack
+            reconnecting = True
         protected = sorted(record.raw for record in before.records if record.id != schedule_id)
-        for delay in delays:
+        for delay in (0, 0.12, 0.25):
             if delay:
                 await asyncio.sleep(delay)
-            after = await self._read_schedules(reconcile=reconcile)
+            try:
+                after = await self._read_schedules(reconcile=not short or reconnecting)
+            except LampUnavailable:
+                if not short or reconnecting:
+                    raise
+                reconnecting = True
+                after = await self._read_schedules(reconcile=True)
             other = sorted(record.raw for record in after.records if record.id != schedule_id)
             if before.capacity != after.capacity or protected != other:
                 raise LampError("other schedules changed during the operation")
@@ -334,6 +339,8 @@ class LampCoordinator:
                     return None
             elif actual is not None and actual.spec == desired:
                 return actual
+            if short and reconnecting:
+                break
         raise LampError("the schedule change could not be confirmed by the lamp")
 
     async def _save_schedule(self, before, schedule_id, spec):

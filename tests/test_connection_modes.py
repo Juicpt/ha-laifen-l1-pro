@@ -33,6 +33,7 @@ class SimulatedLamp:
         self.connection_attempts = 0
         self.omit_replies = set()
         self.schedule_replies = []
+        self.lose_schedule_reply_at = None
         self.wrote = asyncio.Event()
         self.disconnecting = asyncio.Event()
 
@@ -88,6 +89,10 @@ class SimulatedLink:
         self.lamp.wrote.set()
         if self.lamp.write_gate is not None:
             await self.lamp.write_gate.wait()
+        lose_schedule_reply = self is self.lamp.links[0] and len(self.requests) == self.lamp.lose_schedule_reply_at
+        if lose_schedule_reply and wire == p.READ_SCHEDULES:
+            self.lose_link()
+            return
 
         reply = wire | 0xC000
         data = b"\0"
@@ -116,6 +121,8 @@ class SimulatedLink:
                 raise AssertionError(f"unexpected FL71 request {wire:04X}")
         if wire not in self.lamp.omit_replies:
             self.notify(reply, data)
+        if lose_schedule_reply:
+            self.lose_link()
 
     def lose_link(self):
         self.is_connected = False
@@ -285,6 +292,28 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([0x4311, 0x0105, 0x0311, 0x4311], [wire for wire, _ in link.requests])
         self.assertFalse(link.is_connected)
 
+    async def test_successful_schedule_ack_followed_by_link_loss_is_verified_by_read_only(self):
+        record = bytes.fromhex("01010180081e0000")
+        spec = p.ScheduleSpec(True, p.ScheduleMode.TURN_ON, p.Repeat.DAILY, start=time(8, 30))
+        for cut, first_requests in (
+            (3, [0x4311, 0x0105, 0x0311]),
+            (4, [0x4311, 0x0105, 0x0311, 0x4311]),
+        ):
+            with self.subTest(cut=cut):
+                lamp = SimulatedLamp()
+                lamp.lose_schedule_reply_at = cut
+                lamp.schedule_replies = [b"\x01" + b"\0" * 8, b"\x01" + record]
+                controller = self.make_controller(lamp, short=True)
+                try:
+                    actual = await controller.async_create_schedule(spec)
+                except transport.LampUnavailable as err:
+                    self.fail(f"the acknowledged write was never verified: {err}")
+                self.assertEqual(record, actual.raw)
+                first, second = lamp.links
+                self.assertEqual(first_requests, [wire for wire, _ in first.requests])
+                self.assertEqual([(0x4311, b"\xff")], second.requests)
+                self.assertFalse(any(link.is_connected for link in lamp.links))
+
 
 class Entity:
     hass = None
@@ -297,8 +326,19 @@ class Entity:
 
 
 class TestConfigFlow:
+    unique_id = None
+
     def __init_subclass__(cls, *, domain=None):
         super().__init_subclass__()
+
+    async def async_set_unique_id(self, identifier):
+        self.unique_id = identifier
+
+    def _abort_if_unique_id_configured(self):
+        pass
+
+    def async_create_entry(self, *, title, data):
+        return {"title": title, "data": data}
 
 
 class TestOptionsFlow:
@@ -336,6 +376,7 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.lamp = SimulatedLamp()
         self.hass = SimpleNamespace(
+            data={},
             async_create_background_task=completed_background_task,
             bus=SimpleNamespace(async_listen_once=Mock(return_value=Mock())),
             config_entries=SimpleNamespace(
@@ -361,7 +402,7 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(cleanup)
         return client
 
-    def load_options(self):
+    def load_config_flow(self):
         selector = SimpleNamespace(
             NumberSelector=NumberSelector, NumberSelectorConfig=dict,
             NumberSelectorMode=SimpleNamespace(BOX="box"),
@@ -372,13 +413,18 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             "homeassistant.config_entries": SimpleNamespace(
                 ConfigFlow=TestConfigFlow, ConfigFlowResult=dict, OptionsFlowWithReload=TestOptionsFlow,
             ),
-            "homeassistant.const": SimpleNamespace(CONF_ADDRESS="address"),
+            "homeassistant.const": SimpleNamespace(CONF_ADDRESS="address", EVENT_HOMEASSISTANT_STOP="homeassistant_stop"),
             "homeassistant.core": SimpleNamespace(callback=lambda fn: fn),
             "homeassistant.helpers": SimpleNamespace(selector=selector),
             "custom_components.laifen_l1_pro.adapter": SimpleNamespace(create_client=self.create_client),
         }
-        flow = load_component("config_flow", stubs)
-        factory = getattr(flow.LaifenConfigFlow, "async_get_options_flow", None)
+        config_flow = load_component("config_flow", stubs).LaifenConfigFlow()
+        config_flow.hass = self.hass
+        return config_flow
+
+    def load_options(self):
+        flow = self.load_config_flow()
+        factory = getattr(type(flow), "async_get_options_flow", None)
         self.assertIsNotNone(factory, "the integration has no connection options flow")
         options = factory(self.entry)
         options.config_entry = self.entry
@@ -432,6 +478,29 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             await flow.async_step_init({"connection_mode": "continuous"}),
         )
         self.assertTrue(flow.automatic_reload)
+
+    async def test_retrying_new_device_keeps_the_previous_probe_until_its_link_is_released(self):
+        self.lamp.reject_release = True
+        flow = self.load_config_flow()
+        try:
+            outcome = await flow._probe(ADDRESS)
+        except transport.LampReleaseError as err:
+            self.fail(f"discovery raised a raw release error and abandoned its probe: {err}")
+        self.assertEqual((None, "bluetooth_release_failed"), outcome)
+        link, = self.lamp.links
+        self.assertTrue(link.is_connected)
+
+        next_flow = self.load_config_flow()
+        self.assertEqual((None, "bluetooth_release_failed"), await next_flow._probe(ADDRESS))
+        self.assertEqual(1, self.lamp.connection_attempts)
+        self.lamp.reject_release = False
+        await self.hass.bus.async_listen_once.call_args.args[1](None)
+        self.assertFalse(link.is_connected)
+        entry, error = await next_flow._probe(ADDRESS)
+        self.assertEqual("", error)
+        self.assertEqual({"address": ADDRESS}, entry["data"])
+        self.assertEqual(2, self.lamp.connection_attempts)
+        self.assertFalse(self.lamp.links[-1].is_connected)
 
     async def test_short_mode_setup_when_app_owns_lamp(self):
         self.lamp.occupied = True
@@ -522,6 +591,14 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         )
         await self.start_short()
         self.assertEqual(1, len(self.lamp.links))
+
+    async def test_stop_does_not_unsubscribe_an_already_consumed_listener(self):
+        self.entry.options = {}
+        self.assertTrue(await self.runtime.setup_entry(self.hass, self.entry))
+        listen_once = self.hass.bus.async_listen_once
+        await listen_once.call_args.args[1](None)
+        listen_once.return_value.assert_not_called()
+        self.assertFalse(self.lamp.links[0].is_connected)
 
     async def interval_entry(self, interval=None):
         self.entry.options = {"connection_mode": "interval"}

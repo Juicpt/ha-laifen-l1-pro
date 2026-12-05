@@ -1,4 +1,5 @@
 """Discover a directly connectable Laifen FL71 and verify its identity."""
+import asyncio
 import logging
 import re
 from typing import Any
@@ -6,12 +7,12 @@ from typing import Any
 import probatio
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .adapter import create_client
-from .client import LampError, UnsupportedLamp
+from .client import LampClient, LampError, LampReleaseError, UnsupportedLamp
 from .const import (
     CONF_CONNECTION_MODE, CONF_ON_DEMAND, CONF_REFRESH_INTERVAL, DOMAIN, NAME_PREFIX,
     ConnectionMode, connection_mode_from_options, refresh_interval_from_options, validate_refresh_interval,
@@ -19,6 +20,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
+_PENDING_PROBES = f"{DOMAIN}_pending_probes"
 
 
 class LaifenConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -88,17 +90,47 @@ class LaifenConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.unique_id != address:
             await self.async_set_unique_id(address)
         self._abort_if_unique_id_configured()
-        client = create_client(self.hass, address)
+        pending = self.hass.data.get(_PENDING_PROBES, {})
+        if address in pending:
+            previous, remove_listener = pending[address]
+            try:
+                await previous.close()
+            except LampReleaseError:
+                return None, "bluetooth_release_failed"
+            pending.pop(address, None)
+            remove_listener()
+
+        client = create_client(self.hass, address, disconnect_on_idle=True)
         try:
             identity = await client.identify()
+        except LampReleaseError:
+            self._retain_probe(address, client)
+            return None, "bluetooth_release_failed"
+        except asyncio.CancelledError:
+            try:
+                await client.close()
+            except LampReleaseError:
+                self._retain_probe(address, client)
+            raise
         except UnsupportedLamp:
             return None, "not_supported"
         except LampError as err:
             _LOGGER.debug("Laifen identity probe failed: %s", err)
             return None, "cannot_connect"
-        finally:
-            await client.close()
         return self.async_create_entry(title=identity.name, data={CONF_ADDRESS: address}), ""
+
+    def _retain_probe(self, address: str, client: LampClient) -> None:
+        pending = self.hass.data.setdefault(_PENDING_PROBES, {})
+
+        async def stop(_event):
+            try:
+                await client.close()
+            except LampReleaseError:
+                _LOGGER.warning("Could not release the FL71 discovery connection during shutdown")
+            else:
+                pending.pop(address, None)
+
+        pending[address] = (client, self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop))
 
 
 class _RefreshIntervalSelector(selector.NumberSelector):

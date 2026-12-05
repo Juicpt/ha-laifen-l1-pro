@@ -16,6 +16,7 @@
       }
     },
     "error": {
+      "bluetooth_release_failed": "上一条蓝牙连接未能释放。请重试。若多次失败，请重启 Home Assistant 后再添加。",
       "not_supported": "设备回包不符合 L1 Pro（FL71）协议。",
       "cannot_connect": "无法读回灯具。请确认灯具接通市电并释放手机蓝牙连接。",
       "invalid_address": "请输入六段蓝牙地址，例如 AA:BB:CC:DD:EE:FF。"
