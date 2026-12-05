@@ -136,3 +136,10 @@
 - 仅清除这盏未配对灯的发现记录可恢复个别连接，随后仍出现已解析但没有导出 GATT 特征的连接。四组各三次短连均未恢复稳定读写。同一个 `bluetoothctl` 进程保持在线时，仍观察到连接失败和连接返回成功后写入失败。
 - 两次不发送灯具指令的直接采样中，BlueZ 分别在报告已连接约 63 毫秒和约 2 秒后发出断开信号，原因分别为 `Unknown` 和 `Local`。现有 SSH 入口位于 HA App 容器，无法直接抓取宿主机 HCI 事件。控制器、内核与灯具之间最初触发 ATT 失败的位置待宿主机抓包确认。 [HAOS 宿主机调试入口](https://contributors.home-assistant.io/os/operating-system/debugging/)
 - 原集成已恢复为持续连接，23 个运行文件与原备份一致。复查捕获到相隔约 60 秒的两次 `0x4103` 主动查询，两次均收到 `0x8103` 回读。手机蓝牙已恢复开启。Python 3.14.10 集成编译和 29 项蓝牙回归通过。修复后的 App 接管、连续短连回读和自动化触发仍待实机复验。
+
+### HAOS 宿主机 HCI 复查
+
+- 在同一 HAOS 18.4 实例临时启用宿主机 SSH，以只读 HCI 监听器采集该灯具的连接数据，并与 BlueZ D-Bus 时间对齐。抓到两次 `Connected=true`、`ServicesResolved=true` 时的 `0x4102` 写入失败，写入报错后两个属性仍为 `true`。
+- 两次失败中，宿主机在同一个 ATT 固定通道（CID `0x0004`）接连收到两条 `Exchange MTU Request`，采样间隔约 9 和 12 微秒。两条请求之间没有从宿主机发出的 MTU 响应，后续也没有服务发现请求或 `0x4102` ATT 写包。BlueZ 5.85 在前一个入站请求仍待响应时收到新请求，会关闭 ATT 通道。这解释了基础 LE 连接仍在、灯光特征却无法写入的现象。重复请求在空口上的来源尚待验证。 [BlueZ 5.85 ATT 请求处理](https://github.com/bluez/bluez/blob/5.85/src/shared/att.c#L1015-L1034)
+- 成功对照中，宿主机回复第一条 MTU 请求后才收到第二条，随后完成服务发现，`0x4102` 和 `0x4103` 分别收到 `0xC102` 和 `0x8103`。另有两次在任何 ATT 交换前失败，控制器报告连接成功约 65 和 73 毫秒后返回 `0x3E`。 [Bluetooth 控制器错误码](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/architecture%2C-mixing%2C-and-conventions/controller-error-codes.html)
+- 原集成已恢复持续连接，复查收到 `0x4103` 对应的 `0x8103` 回读。临时公钥和 HA 登录授权已撤销，确认宿主机调试 SSH 停止。短连的 ATT 兼容性与链路稳定性仍待修复，App 接管、连续短连回读和自动化触发仍待实机复验。
