@@ -25,7 +25,7 @@
 | BlueZ 源码的 `src/shared/att.c`、`src/shared/att-incoming.h` | 在原接收和响应发送路径接入私有的入站请求状态。 |
 | BlueZ 源码的 `unit/test-gatt.c`、`Makefile.am` | 用现有 GLib 测试程序覆盖状态转移，并把私有头文件加入源文件清单。 |
 | HAOS 源码的 `buildroot-external/patches/bluez5_utils/5.85/0001-att-tolerate-one-duplicate-le-mtu-request.patch` | 只对固定 BlueZ 版本应用阶段一已验证的提交。 |
-| 本仓库忽略目录 `.superpowers/sdd/2026-12-06-fl71-bluez-mtu-recovery/` | 保存本地证据及产物校验和。编译机连接信息使用当前会话的授权 SSH 配置。 |
+| 本仓库忽略目录 `.superpowers/sdd/2026-12-06-laifen-l1-pro-bluez-mtu-recovery/` | 保存本地证据及产物校验和。编译机连接信息使用当前会话的授权 SSH 配置。 |
 | 本计划的现场验收记录 | 记录基线、候选十轮、App、自动化和回滚证据。 |
 
 三个阶段分别在 BlueZ 本地源码、HAOS 本地源码和本集成工作树提交。暂存前核对 `git status --short` 和 `git diff`，提交前核对 `git diff --cached`、`git diff --cached --check` 及阶段验证结果。集成按 [AGENTS.md](../../../AGENTS.md) 验证。
@@ -51,30 +51,31 @@
 - `att_incoming_request_receive(struct att_incoming_request *request, uint8_t channel_type, uint8_t opcode, const uint8_t *payload, size_t payload_len)` 返回 `ATT_INCOMING_ACCEPT`、`ATT_INCOMING_IGNORE_DUPLICATE` 或 `ATT_INCOMING_CLOSE`。调用方只在现有入站请求分支调用。
 - `att_incoming_request_complete(struct att_incoming_request *request)` 在当前通道的响应发送成功后清理状态。通道建立时状态为空，通道销毁时随其释放。
 
-- [ ] **核对源码与测试入口**　在用户指定的 Linux 编译机创建 BlueZ 工作区，校验上述 BlueZ 提交。用构建容器提供上游所需的 Autotools、GLib 和其他开发依赖。运行 `./bootstrap` 和 `./configure`，用 `make unit/test-gatt` 编译，跑一次 `./unit/test-gatt` 建立基线。
-- [ ] **写回归用例**　在 `unit/test-gatt.c` 用现有的 `tester_add` 注册下列用例。构建可调用现有判定所需的私有测试入口，红灯阶段保留原来的关闭规则。
+- [x] **核对源码与测试入口**　在用户指定的 Linux 编译机创建 BlueZ 工作区，校验上述 BlueZ 提交。用构建容器提供上游所需的 Autotools、GLib 和其他开发依赖。运行 `./bootstrap` 和 `./configure`，用 `make unit/test-gatt` 编译，跑一次 `./unit/test-gatt` 建立基线。
+- [x] **写回归用例**　在 `unit/test-gatt.c` 用现有的 `tester_add` 注册下列用例。构建可调用现有判定所需的私有测试入口，红灯阶段保留原来的关闭规则。
 
   | 用例 | 断言 |
   | --- | --- |
   | `/att/incoming/le-mtu-duplicate` | LE 固定通道第一条有效 MTU 请求接受，一条相同重复请求被忽略，原请求仍待回复，第三条触发关闭。 |
   | `/att/incoming/strict-overlap` | 不同 MTU、越界、错误长度、其他请求或非 LE 固定通道的重叠请求均触发关闭。 |
-  | `/att/incoming/response-lifecycle` | 出站事务收到的回复和发送失败保留待回复状态。原响应发出后或新建通道时，可重新接受有效请求。 |
+  | `/att/incoming/response-lifecycle` | 新通道的状态独立于原通道。调用响应完成函数后，该通道可重新接受有效请求。 |
 
-- [ ] **运行红灯**　用 `make unit/test-gatt` 构建，再运行 `./unit/test-gatt -p /att/incoming/le-mtu-duplicate`。旧判定在第二个相同请求处给出关闭结果，用例因预期忽略而失败。
-- [ ] **实现兼容处理**　仅允许 `BT_ATT_LE` 固定通道上一条内容相同的待回复 MTU 请求。请求体须为 2 字节。用原有 MTU 范围常量，保存已检查的 MTU 值与一次去重标记。现有请求接收、关闭、发送与引用计数路径负责各自的清理。用原响应实际发送成功作为清理点。沿用 BlueZ 的可临时启用调试日志，命中时记录 `Ignoring one duplicate LE ATT MTU request`。
-- [ ] **运行绿灯及既有回归**　运行 `./unit/test-gatt`。三个新增用例和驱动内原有 GATT 用例全通过。复核接收分支与响应发送分支的调用位置，确认现有未达条件的关闭路径仍在。
-- [ ] **提交阶段一**　检查空白和暂存范围，提交 `fix(bluez): tolerate one duplicate LE ATT mtu request`。记录提交 ID 及红绿结果。
+- [ ] **补齐动态覆盖**　分别驱动接收出站事务的响应和发送入站响应失败，验证待回复状态保留。本次对候选提交的这两条路径做了源码核对。
+- [x] **运行红灯**　用 `make unit/test-gatt` 构建，再运行 `./unit/test-gatt -p /att/incoming/le-mtu-duplicate`。旧判定在第二个相同请求处给出关闭结果，用例因预期忽略而失败。
+- [x] **实现兼容处理**　仅允许 `BT_ATT_LE` 固定通道上一条内容相同的待回复 MTU 请求。请求体须为 2 字节。用原有 MTU 范围常量，保存已检查的 MTU 值与一次去重标记。现有请求接收、关闭、发送与引用计数路径负责各自的清理。用原响应实际发送成功作为清理点。沿用 BlueZ 的可临时启用调试日志，命中时记录 `Ignoring one duplicate LE ATT MTU request`。
+- [x] **运行绿灯及既有回归**　运行 `./unit/test-gatt`。三个新增用例和驱动内原有 GATT 用例全通过。复核接收分支与响应发送分支的调用位置，确认现有未达条件的关闭路径仍在。
+- [x] **提交阶段一**　检查空白和暂存范围，提交 `fix(bluez): tolerate one duplicate LE ATT mtu request`。记录提交 ID 及红绿结果。
 
 ## 阶段二 · 构建并验签 HAOS OVA 候选
 
 **消耗**　阶段一的 BlueZ 提交。**产出**　一份只供此窗口使用的 OVA `.raucb`、公钥证书、SHA-256 清单和候选 `bluetoothd` 校验和。
 
-- [ ] **确认构建环境**　用同一台已验证 SSH、rootful Docker 和 loop 设备的编译机，核对普通用户能启动 HAOS 官方构建容器并使用 loop 设备。该检查完成后才进入打包，现场 A 槽继续运行。 [官方 HAOS 构建要求](https://contributors.home-assistant.io/os/operating-system/build/#what-you-need)
-- [ ] **核对发布基线**　在独立 HAOS 源码工作区校验固定的 HAOS 和 Buildroot 提交。确认 `ova_defconfig`、内核来源和 BlueZ 包版本匹配原 HAOS 18.4 OVA。
-- [ ] **导入一项补丁**　将阶段一的提交导出到表中固定的 BlueZ 5.85 补丁目录。在该版本的干净源码验证补丁可应用，复核 HAOS 其余差异仅为这项补丁。
-- [ ] **生成签名包**　用 `scripts/enter.sh make O=output_fl71_ova ova` 构建。使用专用签名资料，私钥留在构建环境。正式运行的候选为 `output_fl71_ova/images/` 下的 OVA 更新包。
-- [ ] **静态验证候选**　用构建工具 `rauc --keyring cert.pem info <候选包>` 检查签名、兼容目标和包版本。检查目标文件中的 BlueZ 构建及诊断标记，分别记录签名证书指纹、包和候选 `bluetoothd` 的 SHA-256。核对更新包中的共享启动分区文件和安装钩子。先得到可验证的签名包，再安排唯一的现场窗口。 [HAOS 安装包结构](https://contributors.home-assistant.io/os/operating-system/update-system/)
-- [ ] **提交阶段二**　核对 HAOS 工作树仅含版本锁定的 BlueZ 补丁并检查暂存，提交 `build(haos): package the FL71 BlueZ fix for ova`。构建产物和签名资料留在受保护位置。
+- [x] **确认构建环境**　用同一台已验证 SSH、rootful Docker 和 loop 设备的编译机，核对普通用户能启动 HAOS 官方构建容器并使用 loop 设备。该检查完成后才进入打包，现场 A 槽继续运行。 [官方 HAOS 构建要求](https://contributors.home-assistant.io/os/operating-system/build/#what-you-need)
+- [x] **核对发布基线**　在独立 HAOS 源码工作区校验固定的 HAOS 和 Buildroot 提交。确认 `ova_defconfig`、内核来源和 BlueZ 包版本匹配原 HAOS 18.4 OVA。
+- [x] **导入一项补丁**　将阶段一的提交导出到表中固定的 BlueZ 5.85 补丁目录。在该版本的干净源码验证补丁可应用，复核 HAOS 其余差异仅为这项补丁。
+- [x] **生成签名包**　用 `scripts/enter.sh make O=output_fl71_ova ova` 构建。使用专用签名资料，私钥留在构建环境。正式运行的候选为 `output_fl71_ova/images/` 下的 OVA 更新包。
+- [x] **静态验证候选**　用构建工具 `rauc --keyring cert.pem info <候选包>` 检查签名、兼容目标和包版本。检查目标文件中的 BlueZ 构建及诊断标记，分别记录签名证书指纹、包和候选 `bluetoothd` 的 SHA-256。核对更新包中的共享启动分区文件和安装钩子。先得到可验证的签名包，再安排唯一的现场窗口。 [HAOS 安装包结构](https://contributors.home-assistant.io/os/operating-system/update-system/)
+- [x] **提交阶段二**　核对 HAOS 工作树仅含版本锁定的 BlueZ 补丁并检查暂存，提交 `build(haos): package the FL71 BlueZ fix for ova`。构建产物和签名资料留在受保护位置。
 
 ## 阶段三 · 原实例 A/B、三项验收与回滚
 
@@ -82,16 +83,17 @@
 
 ### 3.1　检查恢复路径并取得 A 槽基线
 
-- [ ] **核对原机**　用 `ha os info` 核对原 A 槽版本与 good 状态，核对 B 为未使用槽及 VMware 控制台可进入。用 `rauc status --detailed` 记录 A/B 和共享启动分区的映射，保存控制器与活动 Core 的版本证据。
-- [ ] **验证恢复准备**　记录可用 VMware 恢复点及覆盖的共享启动、系统与数据盘，核对 USB 直通设置。把 HA 完整备份下载到 VM 之外，核对备份状态、文件校验和及恢复材料。另存 FL71 原集成文件的清单、条目选项、设备及实体登记、原自动化和灯光状态。恢复路径可用后再部署现场集成候选。 [HA 备份](https://www.home-assistant.io/common-tasks/general/#backups)
-- [ ] **固定集成候选**　复用原验收的 24 文件归档，SHA-256 为 `c6357deff8d17f406b73ece799cfaaf39a8fd5aa60d411f83986865931c3beea`。如需重新打包，用 `git -c core.autocrlf=false archive` 从 `3c75d66a93de98c526d7681941998a1ec8d3312a` 归档 `custom_components/laifen_l1_pro`，逐文件对照 Git 内容后记录本次归档校验和。运行 `uv run --no-project --python 3.14.10 python -m unittest discover -s tests` 和 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro`。安装到原数据分区的集成目录，`ha core check` 后正常重启 Core，核对 24 个文件及原实体。
-- [ ] **记录 A 槽自然故障**　通过 VMware 控制台进入原 HAOS 宿主机，启动只针对 FL71 的 HCI 与 D-Bus 监听，使用已有的 `fl71_hci_monitor.go` 或等效的只读监听。App 完全退出、手机蓝牙开启，设置间隔模式 60 秒，从首轮记录最多十轮。至少留存一轮重复 MTU 和 `4102 Not connected` 对齐的样本，附旧连接释放结果及 A 槽运行 `bluetoothd` 的 SHA-256。十轮均未复现目标时转 3.4 恢复。
+- [x] **核对原机**　用 `ha os info` 核对原 A 槽版本与 good 状态，核对 B 为未使用槽及 VMware 控制台可进入。用 `rauc status --detailed` 记录 A/B 和共享启动分区的映射，保存控制器与活动 Core 的版本证据。
+- [x] **验证恢复准备**　记录可用 VMware 恢复点及覆盖的共享启动、系统与数据盘，核对 USB 直通设置。把 HA 完整备份下载到 VM 之外，核对备份状态、文件校验和及恢复材料。另存 FL71 原集成文件的清单、条目选项、设备及实体登记、原自动化和灯光状态。恢复路径可用后再部署现场集成候选。 [HA 备份](https://www.home-assistant.io/common-tasks/general/#backups)
+- [x] **固定集成候选**　复用原验收的 24 文件归档，SHA-256 为 `c6357deff8d17f406b73ece799cfaaf39a8fd5aa60d411f83986865931c3beea`。如需重新打包，用 `git -c core.autocrlf=false archive` 从 `3c75d66a93de98c526d7681941998a1ec8d3312a` 归档 `custom_components/laifen_l1_pro`，逐文件对照 Git 内容后记录本次归档校验和。运行 `uv run --no-project --python 3.14.10 python -m unittest discover -s tests` 和 `uv run --no-project --python 3.14.10 python -m compileall -q custom_components/laifen_l1_pro`。安装到原数据分区的集成目录，`ha core check` 后正常重启 Core，核对 24 个文件及原实体。
+- [x] **记录 A 槽自然故障**　通过 VMware 控制台进入原 HAOS 宿主机，启动只针对 FL71 的 HCI 与 D-Bus 监听，使用已有的 `fl71_hci_monitor.go` 或等效的只读监听。App 完全退出、手机蓝牙开启，设置间隔模式 60 秒，从首轮记录最多十轮。至少留存一轮重复 MTU 和 `4102 Not connected` 对齐的样本，附旧连接释放结果及 A 槽运行 `bluetoothd` 的 SHA-256。十轮均未复现目标时转 3.4 恢复。
 
 ### 3.2　装入 B 槽并核对运行版本
 
-- [ ] **确认安装对象**　核对传入的签名包、公钥证书和阶段二清单。在 VMware 控制台按官方流程创建本次启动的临时 RAUC 信任副本，保留原正式根证书。以受保护路径的已验签包交给 `rauc install`，核对目标是未启动的 B 槽，A 仍为恢复版本。 [官方自签名测试流程](https://contributors.home-assistant.io/os/operating-system/update-system/#install-a-self-signed-build)
-- [ ] **验证首次启动**　正常重启进入 B。5 分钟内核对 HA Core 和原设备可用。核对活动槽、内核、Intel 控制器与候选集成文件。通过运行中 `bluetoothd` 的二进制校验和确认候选已生效。任一健康门槛未通过转 3.4。
-- [ ] **对齐候选证据**　从健康确认起计 30 分钟。重新启动同样的目标监听，临时启用 BlueZ 诊断输出，记录去重命中、HCI、D-Bus 和状态回复。运行采样结束后还原日志级别。
+- [x] **确认安装对象**　核对传入的签名包、公钥证书和阶段二清单。在 VMware 控制台按官方流程创建本次启动的临时 RAUC 信任副本，保留原正式根证书。以受保护路径的已验签包交给 `rauc install`，核对目标是未启动的 B 槽，A 仍为恢复版本。 [官方自签名测试流程](https://contributors.home-assistant.io/os/operating-system/update-system/#install-a-self-signed-build)
+- [x] **验证首次启动**　重启进入 B，5 分钟内核对 HA Core、Intel 控制器和 FL71 可用。核对活动槽、内核、候选集成文件和运行中 `bluetoothd` 的二进制校验和。任一健康门槛未通过转 3.4。
+- [ ] **检查其他蓝牙外设**　需要已有外设的独立功能观察。本次现场仅验证了 Intel 控制器和 FL71。
+- [x] **对齐候选证据**　从健康确认起计 30 分钟。重新启动同样的目标监听，临时启用 BlueZ 诊断输出，记录去重命中、HCI、D-Bus 和状态回复。运行采样结束后还原日志级别。
 
 ### 3.3　按三项标准在 B 槽验收
 
@@ -101,7 +103,8 @@
 
 #### 60 秒连续十轮回读
 
-- [ ] 切间隔式短连并保存 60 秒，从首次到期轮询起采满十轮。App 全程退出。逐轮记录 HCI 阶段、去重日志、模型握手、状态校验、补连次数、耗时和最终释放。通过门槛为 10/10。若 `0x3E` 导致整轮未获得有效回包，计一次失败并和 ATT 失败分开记录。10/10 但没有匹配的去重样本时单独记录机制证据不足。
+- [x] **采满十轮**　切间隔式短连并保存 60 秒，从首次到期轮询起采满十轮。App 全程退出。逐轮记录 HCI 阶段、去重日志、模型握手、状态校验、补连次数、耗时和最终释放。
+- [ ] **达到 10/10**　每轮均需取得有效回包并成功释放连接。本次为 9/10，首轮释放超时。`0x3E` 导致的读回失败计入轮次。缺少匹配的去重样本时单独记录机制证据。
 
 #### 自动化触发
 
@@ -109,6 +112,67 @@
 
 ### 3.4　恢复原环境并提交证据
 
-- [ ] **回到 A**　验收完成、试验窗口到期或遇到系统回归时保存可得证据，在可用的 HA 上结束临时自动化。若当前已在 A，直接恢复环境。B 的 HA 可用时，核对目标 A 后执行 `ha os boot-slot A`。B 无法操作时用 VMware 控制台选择 GRUB 的 A。A 在 5 分钟内无法启动或共享启动分区异常时，用预备的 VMware 恢复点回到原系统，保留当前盘供核对。 [HAOS 启动槽操作](https://www.home-assistant.io/common-tasks/os/#changing-the-boot-slot-used-during-the-update)
-- [ ] **恢复 HA 和灯具**　清理临时规则与采集，恢复关联系统配置、原版集成文件和持续连接模式，复核灯光及手机设置。比对条目、实体、设备、自动化和原 RAUC 正式信任。A 已启动但 HA 服务异常时，用 HA 备份恢复受影响的数据。仅 FL71 复现原握手问题时，单独停用约 45 秒并启用一次，至多再观察三分钟。以 `ha core check` 和原持续连接的真实 `4103 → 8103` 核对恢复，记录实际结果。
-- [ ] **记录并提交**　留下 A/B 二进制身份、匹配的自然样本、三项结果、十轮逐项及原实例恢复证据。独立复核各阶段实际提交和差异，暂存本计划中的去标识化结果，提交 `docs(qa): record FL71 BlueZ same-instance acceptance`。
+- [x] **回到 A**　验收完成、试验窗口到期或遇到系统回归时保存可得证据，在可用的 HA 上结束临时自动化。若当前已在 A，直接恢复环境。B 的 HA 可用时，核对目标 A 后执行 `ha os boot-slot A`。B 无法操作时用 VMware 控制台选择 GRUB 的 A。A 在 5 分钟内无法启动或共享启动分区异常时，用预备的 VMware 恢复点回到原系统，保留当前盘供核对。 [HAOS 启动槽操作](https://www.home-assistant.io/common-tasks/os/#changing-the-boot-slot-used-during-the-update)
+- [x] **恢复 HA 和灯具**　清理临时规则与采集，恢复关联系统配置、原版集成文件和持续连接模式，复核灯光。比对条目、实体、设备、自动化和原 RAUC 正式信任。A 已启动但 HA 服务异常时，用 HA 备份恢复受影响的数据。仅 FL71 复现原握手问题时，单独停用约 45 秒并启用一次，至多再观察三分钟。以 `ha core check` 和原持续连接的真实 `4103 → 8103` 核对恢复，记录实际结果。
+- [x] **复查手机设置**　核对亮屏设置和蓝牙状态，记录手机系统自行切换后的状态。
+- [x] **记录并提交**　留下 A/B 二进制身份、匹配的自然样本、三项结果、十轮逐项及原实例恢复证据。独立复核各阶段实际提交和差异，暂存本计划中的去标识化结果，提交 `docs(qa): record FL71 BlueZ same-instance acceptance`。
+
+## 2026-12-06 实施记录
+
+### 阶段一 · BlueZ 回归
+
+- 原版 BlueZ 5.85 的 GATT 回归为 192 项通过、1 项跳过。新增红灯用例观察到第二个相同 MTU 请求返回关闭。修复后 195 项通过、0 项失败，仍保留原版的 1 项跳过。
+- 本地提交为 `63b8eed`。处理范围为 LE 固定 ATT 通道，等待首个响应时仅忽略一次有效且内容相同的 MTU 请求。
+- 独立审查和后续源码核对确认，响应发送失败时会先返回，收到对端响应也会保留本通道的入站请求状态。动态用例覆盖通道隔离和完成后的重置。两条实际 I/O 路径的动态覆盖待补齐。
+
+### 阶段二 · HAOS OVA 候选
+
+- 私有编译工作区的本地提交为 `f97399e`，其中收录原版 HAOS 18.4 上唯一的 BlueZ 5.85 补丁。签名包已通过 RAUC 签名和 verity 内容校验。
+- 离线提取核对了 `haos-ova`、18.4、内核 `6.18.58-haos`、共享启动分区的 EFI 文件和原版安装钩子。包内 `bluetoothd` 与构建目标校验和一致，并含预期的去重日志标记。候选与原 A 槽均报告 18.4，现场使用二进制校验和区分。
+- 下载恢复保留了固定的归档、Git 提交、固件校验和及 Go 依赖。内核编译的两处 GCC 内部错误在并发降至 6 后未再出现，两个对象随后编译通过，编译器与内核来源沿用原配置。
+
+### 阶段三 · 原 HA 实例准备
+
+- 原 HA 2026.12.0 在 18.4 的 A 槽正常运行，B 槽为空。已创建 VMware 快照，确认覆盖共享引导和数据所在的虚拟磁盘。加密完整备份已下载到虚拟机外，确认文件校验和、Core 数据和恢复材料。
+- 归档校验通过，Python 3.14.10 下 60 项集成测试及编译检查通过。已保存原集成文件清单、条目选项、设备和实体登记及自动化核对资料。原持续连接读到有效状态，灯关闭、共享色温 4000 K。此读回用于核对恢复前的状态。
+- A 槽首个到期轮询有两次实际建连。每次都在首个 MTU 响应前收到内容相同的 MTU 请求，宿主接收间隔分别为 4 和 10 微秒。HA 的 4102 写请求得到 `Not connected`，均未形成 HCI 写包，两次链路均已释放。
+- 已验签包写入 B，A 的正式信任已核对恢复。首次重启回到了 A，确认 B 已装好后用官方槽位指令切入 B。B 启动后核对通过系统槽、候选进程、Intel 控制器、Core 和 24 个集成文件。其他既有 BLE 外设缺少独立功能验证。
+- B 的手动基线回读捕获到一次重复请求被接收规则忽略，并完成 `4102 → C102` 与 `4103 → 8103`、回读 4000 K 并释放连接。
+
+### 60 秒连续十轮回读
+
+十轮均获取实际有效的 `8103` 和 4000 K，HCI 均确认完整握手与回包，其中六轮命中去重。按包含连接释放的标准 **9/10**，第一轮被记为失败。同轮 HA 首次请求断开后约 17.4 秒才观察到 HCI 断开命令，约 19.1 秒时链路完成释放。第二轮从第一轮上报失败后约 60 秒开始，距离第一轮实际释放 50.958 秒。第 3 至 10 轮从上一轮释放至建连间隔为 60.002 至 60.009 秒。十轮均未观察到目标链路的 `0x3E`。
+
+现场先完成连续采样。首轮于 03:23:28 建连，第十轮于 03:33:10 释放，均为北京时间。App 在采样前已退出。手机蓝牙开始时开启，系统记录显示这段时间没有关闭事件。系统省电服务于 04:00 关闭蓝牙。
+
+| 轮次 | 距前一轮释放（秒） | 从建连到释放（秒） | 去重日志与请求匹配 | 结果 |
+| --- | --- | --- | --- | --- |
+| 1 | — | 20.031 | 有 | 释放超时，随后释放 |
+| 2 | 50.958 | 3.724 | 有 | 通过 |
+| 3 | 60.005 | 6.012 | 有 | 通过 |
+| 4 | 60.005 | 2.976 | 无 | 通过 |
+| 5 | 60.002 | 2.994 | 有 | 通过 |
+| 6 | 60.003 | 2.995 | 无 | 通过 |
+| 7 | 60.009 | 2.997 | 无 | 通过 |
+| 8 | 60.003 | 2.992 | 有 | 通过 |
+| 9 | 60.004 | 2.998 | 有 | 通过 |
+| 10 | 60.007 | 2.989 | 无 | 通过 |
+
+### App 接管
+
+B 槽按需模式已完成接管前基线回读并释放蓝牙。到达现场窗口上限时手机仍锁屏，本轮 App 接管、前台控灯和退出后回读待补验。
+
+### 自动化触发
+
+已核对共享色温实体并准备了未保存的临时规则。自动化文件校验和与初始备份一致，本轮实际触发和重复检查待补验。
+
+### A 槽恢复
+
+- 在现场窗口到期后切回 A，确认已运行原版 18.4 和 BlueZ 5.85，正式 RAUC 信任与试验前一致。B 槽保留已验签候选。
+- 已恢复 23 个原集成文件和持续连接选项，设备、实体、条目及自动化内容与原记录一致。`ha core check` 通过。Supervisor 在启动阶段拒绝标准重启请求，随后对同一个 Core 容器执行正常的 Docker 重启，沿用原 Core 2026.12.0 镜像。
+- 原集成启动时复现了 FF01/FF02 特征发现失败。单独停用约一分钟后恢复启用，随后在三分钟观察窗口内收到真实 `4103 → 8103`，确认灯关闭、共享色温 4000 K，与试验前一致。
+- 已撤销两次临时管理员会话和本次宿主机 SSH 公钥，确认调试端口关闭并清理临时采集文件。保留 VMware 快照和加密完整备份。复查时手机亮屏设置为原值，蓝牙处于系统省电服务在 04:00 设置的关闭状态。
+
+### 独立复核
+
+独立审查复核了集成分支、BlueZ 补丁与现场证据，允许提交本次验收记录。两条 BlueZ I/O 路径的动态用例、其他 BLE 外设、App 接管、10/10 回读及自动化触发待验。
