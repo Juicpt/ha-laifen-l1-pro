@@ -33,3 +33,9 @@ class FeatureSwitch(LaifenEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await run_command(self.controller.async_set_setting(self.setting, False))
+
+    async def async_toggle(self, **kwargs):
+        if not self.controller.client.disconnect_on_idle:
+            await super().async_toggle(**kwargs)
+            return
+        await run_command(self.controller.async_set_setting(self.setting, None))

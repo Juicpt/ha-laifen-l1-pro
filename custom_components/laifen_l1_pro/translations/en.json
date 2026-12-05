@@ -26,7 +26,30 @@
       "already_in_progress": "A configuration flow is already in progress."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Bluetooth connection",
+        "data": {
+          "connection_mode": "Connection mode"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "bluetooth_connection_failed": {
+      "message": "The lamp did not respond. Check Bluetooth range and disconnect the Laifen app from the lamp before retrying."
+    },
+    "bluetooth_release_failed": {
+      "message": "Home Assistant could not release the Bluetooth connection. If the mode change did not finish, restart Home Assistant to apply the saved options."
+    }
+  },
   "entity": {
+    "button": {
+      "refresh_status": {
+        "name": "Refresh lamp status"
+      }
+    },
     "light": {
       "master": {
         "name": "All lights"
@@ -119,6 +142,12 @@
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "continuous": "Continuous connection",
+        "on_demand": "On-demand connection"
+      }
+    },
     "schedule_mode": {
       "options": {
         "window": "Time window",

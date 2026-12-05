@@ -5,9 +5,13 @@ from functools import reduce
 from operator import xor
 from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, Mock
 
 from custom_components.laifen_l1_pro import client as transport, protocol as p
-from custom_components.laifen_l1_pro.coordinator import LampCoordinator
+from custom_components.laifen_l1_pro.coordinator import LampCoordinator, Setting, Zone
+from test_bluetooth_startup import (
+    ConfigEntryError, ConfigEntryNotReady, completed_background_task, load_component, load_runtime,
+)
 
 
 ADDRESS = "12:34:56:78:9A:BC"
@@ -278,3 +282,213 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         link, = lamp.links
         self.assertEqual([0x4311, 0x0105, 0x0311, 0x4311], [wire for wire, _ in link.requests])
         self.assertFalse(link.is_connected)
+
+
+class Entity:
+    hass = None
+
+    async def async_toggle(self, **kwargs):
+        if self.is_on:
+            await self.async_turn_off(**kwargs)
+        else:
+            await self.async_turn_on(**kwargs)
+
+
+class TestConfigFlow:
+    def __init_subclass__(cls, *, domain=None):
+        super().__init_subclass__()
+
+
+class TestOptionsFlow:
+    automatic_reload = True
+
+    def async_create_entry(self, *, data):
+        return data
+
+
+class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.lamp = SimulatedLamp()
+        self.hass = SimpleNamespace(
+            async_create_background_task=completed_background_task,
+            bus=SimpleNamespace(async_listen_once=Mock(return_value=Mock())),
+            config_entries=SimpleNamespace(
+                async_forward_entry_setups=AsyncMock(), async_unload_platforms=AsyncMock(return_value=True),
+            ),
+        )
+        self.entry = SimpleNamespace(
+            data={"address": ADDRESS}, title="FL71 test", options={"connection_mode": "on_demand"}, entry_id="fl71",
+            async_on_unload=Mock(),
+        )
+        self.device = SimpleNamespace(name="FL71 registered", sw_version="V2005.REG")
+        self.runtime = load_runtime(self.create_client, AsyncMock(), device=self.device)
+
+    def create_client(self, hass, address, *, disconnect_on_idle=False):
+        client = transport.LampClient(
+            address, self.lamp.connect, reply_timeout=0.02, disconnect_on_idle=disconnect_on_idle,
+        )
+
+        async def cleanup():
+            self.lamp.reject_release = False
+            await client.close()
+
+        self.addAsyncCleanup(cleanup)
+        return client
+
+    def load_options(self):
+        stubs = {
+            "probatio": SimpleNamespace(),
+            "homeassistant.components": SimpleNamespace(bluetooth=SimpleNamespace()),
+            "homeassistant.config_entries": SimpleNamespace(
+                ConfigFlow=TestConfigFlow, ConfigFlowResult=dict, OptionsFlowWithReload=TestOptionsFlow,
+            ),
+            "homeassistant.const": SimpleNamespace(CONF_ADDRESS="address"),
+            "homeassistant.core": SimpleNamespace(callback=lambda fn: fn),
+            "homeassistant.helpers": SimpleNamespace(selector=SimpleNamespace()),
+            "custom_components.laifen_l1_pro.adapter": SimpleNamespace(create_client=self.create_client),
+        }
+        flow = load_component("config_flow", stubs)
+        factory = getattr(flow.LaifenConfigFlow, "async_get_options_flow", None)
+        self.assertIsNotNone(factory, "the integration has no connection options flow")
+        options = factory(self.entry)
+        options.config_entry = self.entry
+        return options
+
+    def load_entities(self, *, button=False):
+        category = SimpleNamespace(CONFIG="config")
+        helpers = SimpleNamespace(Entity=Entity, EntityCategory=category)
+        stubs = {
+            "homeassistant.exceptions": SimpleNamespace(
+                HomeAssistantError=ConfigEntryError, ServiceValidationError=ValueError,
+            ),
+            "homeassistant.helpers.device_registry": SimpleNamespace(CONNECTION_BLUETOOTH="bluetooth", DeviceInfo=dict),
+            "homeassistant.helpers.entity": helpers,
+            "homeassistant.components.light": SimpleNamespace(
+                ATTR_BRIGHTNESS="brightness", ATTR_WHITE="white",
+                ColorMode=SimpleNamespace(ONOFF="onoff", BRIGHTNESS="brightness"),
+                LightEntity=type("LightEntity", (Entity,), {}),
+                process_turn_on_params=lambda hass, light, kwargs: {**getattr(hass, "profile", {}), **kwargs},
+                filter_turn_on_params=lambda light, params: params,
+            ),
+            "homeassistant.components.switch": SimpleNamespace(SwitchEntity=type("SwitchEntity", (Entity,), {})),
+            "homeassistant.components.button": SimpleNamespace(ButtonEntity=type("ButtonEntity", (Entity,), {})),
+        }
+        stubs["custom_components.laifen_l1_pro.entity"] = load_component("entity", stubs)
+        light = load_component("light", stubs)
+        switches = load_component("switch", stubs)
+        refresh = load_component("button", stubs) if button else None
+        return light, switches, refresh
+
+    async def start_short(self):
+        try:
+            self.assertTrue(await self.runtime.setup_entry(self.hass, self.entry))
+        except ConfigEntryNotReady as err:
+            self.fail(f"on-demand setup tried to use GATT: {err}")
+        return self.entry.runtime_data.controller
+
+    async def test_existing_options_select_mode_without_losing_other_values(self):
+        from custom_components.laifen_l1_pro import const
+
+        flow = self.load_options()
+        mode = const.connection_mode_from_options
+        self.assertEqual("continuous", mode({}))
+        self.assertEqual("continuous", mode({"on_demand": False}))
+        self.assertEqual("on_demand", mode({"on_demand": True}))
+        self.assertEqual("on_demand", mode({"on_demand": True, "connection_mode": "invalid"}))
+        self.assertEqual("continuous", mode({"on_demand": True, "connection_mode": "continuous"}))
+        self.entry.options = {"other_option": "keep", "on_demand": True}
+        self.assertEqual(
+            {"other_option": "keep", "connection_mode": "continuous"},
+            await flow.async_step_init({"connection_mode": "continuous"}),
+        )
+        self.assertTrue(flow.automatic_reload)
+
+    async def test_short_mode_setup_when_app_owns_lamp(self):
+        self.lamp.occupied = True
+        controller = await self.start_short()
+        self.assertEqual([], self.lamp.links)
+        self.assertIsNone(self.entry.runtime_data.task)
+        self.assertIsNone(controller.state)
+        self.assertEqual("FL71 registered", controller.identity.name)
+        self.assertEqual("V2005.REG", controller.identity.firmware)
+        self.assertIn(self.runtime.Platform.BUTTON, self.hass.config_entries.async_forward_entry_setups.call_args.args[1])
+        lights, _, buttons = self.load_entities(button=True)
+        self.assertTrue(lights.MasterLight(controller).available)
+        self.assertTrue(buttons.RefreshStatusButton(controller).available)
+
+    async def test_explicit_commands_can_start_cold_and_keep_confirmed_state_on_failure(self):
+        controller = await self.start_short()
+        self.assertIsNone(controller.state)
+        lights, _, buttons = self.load_entities(button=True)
+        master = lights.MasterLight(controller)
+        refresh = buttons.RefreshStatusButton(controller)
+        await master.async_turn_on()
+        self.assertTrue(master.is_on)
+        self.assertFalse(self.lamp.links[-1].is_connected)
+        self.lamp.kelvin = 4600
+        self.lamp.omit_replies.add(p.READ_FAULTS)
+        await refresh.async_press()
+        self.assertEqual(4600, controller.state.kelvin)
+        self.assertEqual(2, len(self.lamp.links))
+        self.assertEqual([0x4103, 0x7005], [wire for wire, _ in self.lamp.links[-1].requests])
+        self.assertFalse(self.lamp.links[-1].is_connected)
+        self.lamp.occupied = True
+        with self.assertRaises(ConfigEntryError) as error:
+            await refresh.async_press()
+        self.assertEqual("bluetooth_connection_failed", error.exception.translation_key)
+        self.assertEqual(4600, controller.state.kelvin)
+
+    async def test_toggle_reads_real_state_and_honors_zero_brightness(self):
+        controller = await self.start_short()
+        await controller.async_refresh()
+        lights, switches, _ = self.load_entities()
+        master = lights.MasterLight(controller)
+        self.assertFalse(master.is_on)
+        self.lamp.power = True
+        await master.async_toggle()
+        self.assertEqual([(0x4103, b""), (0x0108, b"\0"), (0x4103, b"")], self.lamp.links[-1].requests)
+
+        master.hass = SimpleNamespace(profile={"brightness": 0})
+        await master.async_toggle()
+        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+        zone = lights.ZoneLight(controller, Zone.UPPER)
+        self.lamp.power = True
+        await zone.async_toggle()
+        self.assertFalse(self.lamp.upper_on)
+        zone.hass = master.hass
+        await zone.async_toggle()
+        self.assertEqual([(0x4103, b"")], self.lamp.links[-1].requests)
+
+        key_sound = switches.FeatureSwitch(controller, Setting.KEY_SOUND)
+        self.assertTrue(key_sound.is_on)
+        self.lamp.key_sound = False
+        await key_sound.async_toggle()
+        self.assertEqual([(0x4103, b""), (0x030B, b"\x01"), (0x4103, b"")], self.lamp.links[-1].requests)
+
+    async def test_failed_reload_stops_runtime_before_replacing_it(self):
+        self.entry.options = {}
+        self.assertTrue(await self.runtime.setup_entry(self.hass, self.entry))
+        old = self.entry.runtime_data
+        old.task = asyncio.create_task(asyncio.Event().wait())
+        self.entry.options = {"connection_mode": "on_demand"}
+        self.lamp.reject_release = True
+        try:
+            with self.assertRaises(ConfigEntryError) as error:
+                await self.runtime.unload_entry(self.hass, self.entry)
+        except transport.LampReleaseError as err:
+            self.fail(f"HA only receives a raw transport error: {err}")
+        self.assertEqual("bluetooth_release_failed", error.exception.translation_key)
+        self.assertTrue(old.task.cancelled())
+        self.assertIs(self.entry.runtime_data, old)
+        self.assertEqual(1, len(self.lamp.links))
+        self.hass.config_entries.async_unload_platforms.assert_not_awaited()
+        self.lamp.reject_release = False
+        await self.hass.bus.async_listen_once.call_args.args[1](None)
+        self.assertFalse(self.lamp.links[0].is_connected)
+
+        self.entry = SimpleNamespace(
+            data=self.entry.data, title=self.entry.title, options=self.entry.options, entry_id=self.entry.entry_id,
+            async_on_unload=Mock(),
+        )
+        await self.start_short()
+        self.assertEqual(1, len(self.lamp.links))

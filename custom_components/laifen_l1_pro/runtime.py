@@ -1,16 +1,19 @@
 """Connect the config entry and manage background availability."""
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from .adapter import create_client
-from .client import LampError, LampUnavailable
+from .client import LampError, LampIdentity, LampReleaseError, LampUnavailable
+from .const import DOMAIN, ConnectionMode, connection_mode_from_options
 from .coordinator import LampCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -18,20 +21,34 @@ _STARTUP_RETRY_DELAY = 5
 
 PLATFORMS = (
     Platform.LIGHT, Platform.NUMBER, Platform.SELECT, Platform.SWITCH,
-    Platform.TIME, Platform.SENSOR, Platform.BINARY_SENSOR,
+    Platform.TIME, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON,
 )
 
 
 @dataclass(slots=True)
 class LampRuntime:
     controller: LampCoordinator
-    task: asyncio.Task[None]
+    task: asyncio.Task[None] | None = None
+    remove_stop_listener: Callable[[], None] | None = None
 
-    async def close(self):
-        self.task.cancel()
-        with suppress(asyncio.CancelledError):
-            await self.task
-        await self.controller.client.close()
+    async def close(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+        try:
+            await self.controller.client.close()
+        finally:
+            if self.task is not None:
+                with suppress(asyncio.CancelledError):
+                    await self.task
+        if self.remove_stop_listener is not None:
+            self.remove_stop_listener()
+            self.remove_stop_listener = None
+
+    async def stop(self, _event) -> None:
+        try:
+            await self.close()
+        except LampReleaseError:
+            _LOGGER.warning("Could not release FL71 Bluetooth during Home Assistant shutdown")
 
 
 type LaifenEntry = ConfigEntry[LampRuntime]
@@ -58,55 +75,78 @@ async def _maintain(controller, wake):
                     await controller.async_read_faults()
 
 
-async def _initialize_controller(hass, address: str) -> LampCoordinator:
-    controller = LampCoordinator(create_client(hass, address), dt_util.now)
+def _store_runtime(hass, entry: LaifenEntry, runtime: LampRuntime) -> None:
+    entry.runtime_data = runtime
+    runtime.remove_stop_listener = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, runtime.stop)
+
+
+async def _initialize_runtime(hass, entry: LaifenEntry, address: str) -> LampRuntime:
+    runtime = LampRuntime(LampCoordinator(create_client(hass, address), dt_util.now))
     try:
-        await controller.initialize()
-    except (LampError, asyncio.CancelledError):
-        await controller.client.close()
+        await runtime.controller.initialize()
+    except LampReleaseError:
+        _store_runtime(hass, entry, runtime)
         raise
-    return controller
+    except (LampError, asyncio.CancelledError):
+        try:
+            await runtime.close()
+        except LampReleaseError:
+            _store_runtime(hass, entry, runtime)
+        raise
+    return runtime
 
 
 async def setup_entry(hass, entry: LaifenEntry) -> bool:
     address = entry.data[CONF_ADDRESS]
+    mode = connection_mode_from_options(entry.options)
     try:
-        try:
-            controller = await _initialize_controller(hass, address)
-        except LampUnavailable:
-            _LOGGER.debug("Retrying FL71 initialization in %d seconds", _STARTUP_RETRY_DELAY)
-            await asyncio.sleep(_STARTUP_RETRY_DELAY)
-            controller = await _initialize_controller(hass, address)
+        if (pending := getattr(entry, "runtime_data", None)) is not None:
+            await pending.close()
+            del entry.runtime_data
+
+        if mode is ConnectionMode.CONTINUOUS:
+            try:
+                runtime = await _initialize_runtime(hass, entry, address)
+            except LampUnavailable:
+                _LOGGER.debug("Retrying FL71 initialization in %d seconds", _STARTUP_RETRY_DELAY)
+                await asyncio.sleep(_STARTUP_RETRY_DELAY)
+                runtime = await _initialize_runtime(hass, entry, address)
+        else:
+            registry = dr.async_get(hass)
+            device = registry.async_get_device_by_identifier((DOMAIN, address.upper()), entry.entry_id)
+            controller = LampCoordinator(create_client(hass, address, disconnect_on_idle=True), dt_util.now)
+            controller.identity = LampIdentity(
+                (device.name if device else None) or entry.title, device.sw_version if device else None,
+            )
+            runtime = LampRuntime(controller)
     except LampError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    wake = asyncio.Event()
-    wake.set()
-
-    def state_changed():
-        if controller.state is None:
-            wake.set()
-
-    unsubscribe = controller.subscribe(state_changed)
-    task = hass.async_create_background_task(_maintain(controller, wake), "laifen_l1_pro_refresh")
-    entry.runtime_data = LampRuntime(controller, task)
+    _store_runtime(hass, entry, runtime)
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
-        unsubscribe()
-        await entry.runtime_data.close()
+        await runtime.close()
+        del entry.runtime_data
         raise
 
-    async def stop(_):
-        await entry.runtime_data.close()
+    if mode is ConnectionMode.CONTINUOUS:
+        controller = runtime.controller
+        wake = asyncio.Event()
+        wake.set()
 
-    entry.async_on_unload(unsubscribe)
-    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop))
+        def state_changed():
+            if controller.state is None:
+                wake.set()
+
+        entry.async_on_unload(controller.subscribe(state_changed))
+        runtime.task = hass.async_create_background_task(_maintain(controller, wake), "laifen_l1_pro_refresh")
     return True
 
 
 async def unload_entry(hass, entry: LaifenEntry) -> bool:
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        return False
-    await entry.runtime_data.close()
-    return True
+    try:
+        await entry.runtime_data.close()
+    except LampReleaseError as err:
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="bluetooth_release_failed") from err
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

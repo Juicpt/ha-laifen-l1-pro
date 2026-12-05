@@ -3,7 +3,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .client import LampError
+from .client import LampError, LampReleaseError, LampUnavailable
 from .const import DOMAIN
 
 
@@ -12,6 +12,10 @@ async def run_command(operation):
         return await operation
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
+    except LampReleaseError as err:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="bluetooth_release_failed") from err
+    except LampUnavailable as err:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="bluetooth_connection_failed") from err
     except LampError as err:
         raise HomeAssistantError(str(err)) from err
 
@@ -32,12 +36,13 @@ class LaifenEntity(Entity):
             name=identity.name,
             manufacturer="Laifen",
             model="L1 Pro (FL71)",
-            sw_version=identity.firmware,
         )
+        if identity.firmware is not None:
+            self._attr_device_info["sw_version"] = identity.firmware
 
     @property
     def available(self) -> bool:
-        return self.controller.state is not None
+        return self.controller.client.disconnect_on_idle or self.controller.state is not None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

@@ -26,7 +26,30 @@
       "already_in_progress": "正在添加这台灯。"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "蓝牙连接",
+        "data": {
+          "connection_mode": "连接模式"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "bluetooth_connection_failed": {
+      "message": "未能读取或控制灯具。确认灯具在蓝牙范围内，若徕芬 App 已连灯，请先断开 App 再试。"
+    },
+    "bluetooth_release_failed": {
+      "message": "HA 未能释放灯具的蓝牙连接。若切换模式未完成，请重启 Home Assistant 应用已保存的设置。"
+    }
+  },
   "entity": {
+    "button": {
+      "refresh_status": {
+        "name": "刷新灯具状态"
+      }
+    },
     "light": {
       "master": {
         "name": "本灯总开关"
@@ -119,6 +142,12 @@
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "continuous": "持续连接",
+        "on_demand": "按需短连"
+      }
+    },
     "schedule_mode": {
       "options": {
         "window": "开关时段",

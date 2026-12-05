@@ -1,6 +1,7 @@
 """Readback-verified lamp operations shared by all HA platforms."""
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, time
 from enum import StrEnum
@@ -73,9 +74,13 @@ class LampCoordinator:
     async def _read_status(self) -> p.LampState:
         return p.parse_status(await self.client.request(p.READ_STATUS, b"", p.STATUS_REPLY))
 
-    async def async_refresh(self) -> p.LampState:
+    async def async_refresh(self, *, include_faults: bool = False) -> p.LampState:
         async with self.client.transaction():
-            return await self._read_status()
+            state = await self._read_status()
+            if include_faults:
+                with suppress(LampUnavailable, ValueError):
+                    await self._read_faults()
+            return state
 
     async def _ack(self, wire: int, data: bytes) -> None:
         reply = await self.client.request(wire, data, wire | 0xC000)
@@ -117,9 +122,14 @@ class LampCoordinator:
     async def _set_master(self, on: bool) -> None:
         await self._mutate(p.MASTER, bytes((on,)), lambda s: s.power == on)
 
-    async def async_set_master(self, on: bool) -> None:
+    async def async_set_master(
+        self, on: bool | None, *, allow_toggle_on: Callable[[], bool] | None = None,
+    ) -> None:
         async with self.client.transaction():
-            if (await self._read_status()).power != on:
+            current = (await self._read_status()).power
+            if on is None:
+                on = not current and (allow_toggle_on is None or allow_toggle_on())
+            if current != on:
                 await self._set_master(on)
 
     @staticmethod
@@ -142,15 +152,24 @@ class LampCoordinator:
             )
         await self._mutate(p.SET_SCENE, p.build_scene_payload(scene, target), matches)
 
-    async def async_set_zone(self, zone: Zone, on: bool, brightness_pct: int | None = None) -> None:
+    async def async_set_zone(
+        self, zone: Zone, on: bool | None, brightness_pct: int | None = None, *,
+        resolve_toggle_brightness: Callable[[], int | None] | None = None,
+    ) -> None:
         if brightness_pct is not None:
             self._brightness(brightness_pct)
         upper = zone is Zone.UPPER
         async with self.client.transaction():
             s = await self._read_status()
+            current_on = s.upper_on if upper else s.lower_on
+            if on is None:
+                on = not (s.power and current_on)
+                if on and resolve_toggle_brightness is not None:
+                    brightness_pct = resolve_toggle_brightness()
+                    if brightness_pct == 0:
+                        return
             if not s.power and not on:
                 return
-            current_on = s.upper_on if upper else s.lower_on
             current_pct = s.upper_pct if upper else s.lower_pct
             brightness = brightness_pct if brightness_pct is not None else current_pct or 100
             target = replace(
@@ -216,9 +235,9 @@ class LampCoordinator:
     async def _sync_clock(self) -> None:
         await self._ack(p.SYNC_CLOCK, p.encode_clock(self._clock()))
 
-    async def async_set_setting(self, field: Setting, value: bool | int | time) -> None:
+    async def async_set_setting(self, field: Setting, value: bool | int | time | None) -> None:
         expects_bool = field in _SWITCH_WRITES or field in (Setting.NIGHT_ENABLED, Setting.DELAY_ENABLED)
-        if expects_bool and type(value) is not bool:
+        if expects_bool and value is not None and type(value) is not bool:
             raise ValueError("a switch requires an on or off value")
         if field in (Setting.NIGHT_START, Setting.NIGHT_END):
             if not isinstance(value, time):
@@ -235,7 +254,10 @@ class LampCoordinator:
 
         async with self.client.transaction():
             s = await self._read_status()
-            if getattr(s, field.value) == value:
+            current = getattr(s, field.value)
+            if value is None:
+                value = not current
+            if current == value:
                 return
             target = replace(s, **{field.value: value})
             if field in _SWITCH_WRITES:
@@ -257,13 +279,16 @@ class LampCoordinator:
                 getattr(new, item) == getattr(target, item) for item in fields
             ))
 
-    async def async_read_faults(self) -> p.Faults:
-        async with self.client.transaction():
-            result = p.parse_faults(await self.client.request(p.READ_FAULTS, b"", p.FAULTS_REPLY))
+    async def _read_faults(self) -> p.Faults:
+        result = p.parse_faults(await self.client.request(p.READ_FAULTS, b"", p.FAULTS_REPLY))
         if self.faults != result:
             self.faults = result
             self._state_changed(self.state)
         return result
+
+    async def async_read_faults(self) -> p.Faults:
+        async with self.client.transaction():
+            return await self._read_faults()
 
     async def _read_schedules(self, *, reconcile: bool = False) -> p.ScheduleTable:
         reply = await self.client.request(p.READ_SCHEDULES, b"\xff", p.SCHEDULES_REPLY, reconcile=reconcile)
