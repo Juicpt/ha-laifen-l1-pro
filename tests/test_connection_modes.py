@@ -519,6 +519,26 @@ class ConnectionModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, len(lamp.links))
         self.assertFalse(any(link.is_connected for link in lamp.links))
 
+    async def test_repeated_cancellation_during_disconnect_still_releases_link(self):
+        lamp = SimulatedLamp()
+        controller = self.make_controller(lamp, short=True)
+        lamp.disconnect_gate = asyncio.Event()
+        refresh = asyncio.create_task(controller.async_refresh())
+        try:
+            await asyncio.wait_for(lamp.disconnecting.wait(), 2)
+            refresh.cancel()
+            await asyncio.sleep(0)
+            refresh.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(refresh.done())
+        finally:
+            lamp.disconnect_gate.set()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await refresh
+        self.assertFalse(lamp.links[0].is_connected)
+        self.assertEqual(4000, controller.state.kelvin)
+
     async def test_close_rejects_a_queued_transaction(self):
         lamp = SimulatedLamp()
         controller = self.make_controller(lamp)

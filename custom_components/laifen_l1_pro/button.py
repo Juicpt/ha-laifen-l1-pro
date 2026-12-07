@@ -11,6 +11,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class RefreshStatusButton(LaifenEntity, ButtonEntity):
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:refresh"
 
     def __init__(self, controller):
         super().__init__(controller, "refresh_status")
