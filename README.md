@@ -2,10 +2,6 @@
 
 通过本地 BLE 控制徕芬 L1 Pro（FL71）。以 Home Assistant Core 2026.12.0 为支持基线。
 
-<!-- ha-marketplace:exclude-start -->
-[![在 Home Assistant 的 Marketplace 中打开 Laifen L1 Pro](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Juicpt&repository=ha-laifen-l1-pro&category=integration)
-<!-- ha-marketplace:exclude-end -->
-
 | HA 控件 | 功能 |
 | --- | --- |
 | 灯光 | 整灯开关，上下灯独立开关和亮度，共享色温 2900–5700 K |
@@ -20,7 +16,13 @@
 
 ### 手动安装
 
-如果暂时搜不到集成，可以从 GitHub 安装。
+<!-- ha-marketplace:exclude-start -->
+如果暂时搜不到集成，可点击下方按钮在 Marketplace 中打开仓库。下载集成后重启 Home Assistant Core。
+
+[![在 Home Assistant 的 Marketplace 中打开 Laifen L1 Pro](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Juicpt&repository=ha-laifen-l1-pro&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
+也可以从 GitHub 下载并手动复制文件。
 
 1. 从[最新发布页](https://github.com/Juicpt/ha-laifen-l1-pro/releases/latest)下载 `Source code (zip)` 并解压。
 2. 将解压后的 `custom_components/laifen_l1_pro` 文件夹复制到 HA 配置目录的 `custom_components/` 下。
@@ -40,7 +42,7 @@
 ## 更新
 
 - 通过 **HACS 或 Marketplace** 安装的用户可在原渠道更新集成。如果 Marketplace 尚未显示新版，可在集成页面的菜单中选择「刷新信息」。
-- [手动安装](#手动安装)的用户请下载并解压新版，用新版的 `laifen_l1_pro` 文件夹完整替换原目录。
+- 如果安装时[手动复制了文件](#手动安装)，请下载并解压新版，用其中的 `laifen_l1_pro` 文件夹完整替换原目录。
 
 更新后重启 Home Assistant Core，继续使用原有设备，无需重新添加。
 
