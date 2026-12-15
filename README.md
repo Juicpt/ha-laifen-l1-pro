@@ -14,18 +14,35 @@
 | 参数与诊断 | 夜灯起止时间、延时分钟、感应距离三档、保持时间 10–300 秒、固件及故障状态 |
 | 灯具定时 | 读取、新建、编辑、启停、删除。支持开灯、关灯或开关时段 |
 
-## 手动安装
+## 安装
 
-1. 解压安装包，将其中的 `custom_components/laifen_l1_pro` 复制到 HA 配置目录的 `custom_components/`。
-2. 重启 Home Assistant Core。
-3. 打开「设置 → 设备与服务」。从发现的设备添加，或选择「添加集成 → Laifen L1 Pro」，填入灯具的 BLE 地址。
-4. 设备页面显示相应实体。使用主机内置或 USB 蓝牙时，先确保灯具处于蓝牙范围内。遇到连接失败时，可先关闭手机徕芬 App 或断开 nRF Connect 与灯具的连接，再重试。
+在 **HACS** 或「设置 → Marketplace」中搜索 **Laifen L1 Pro** 并下载该集成。完成后重启 Home Assistant Core，然后[添加灯具](#添加灯具)。
 
-在「设置 → Marketplace」通过「从链接添加」加入 [Laifen L1 Pro 仓库](https://github.com/Juicpt/ha-laifen-l1-pro)，选择集成并下载。自定义仓库需要在 Marketplace 连接 GitHub。此仓库沿用 HACS 的集成目录和 `hacs.json` 分发规范，也可在 HACS 中将同一地址添加为自定义集成。
+### 手动安装
 
-手动升级时，在 HA 配置目录替换完整的集成子目录并重启 Core，从原有设备条目继续使用。通过 Marketplace 安装的版本在集成页面选择更新。若页面尚未显示新版，可在菜单选「刷新信息」。安装后重启 Core。
+如果暂时搜不到集成，可以从 GitHub 安装。
+
+1. 从[最新发布页](https://github.com/Juicpt/ha-laifen-l1-pro/releases/latest)下载 `Source code (zip)` 并解压。
+2. 将解压后的 `custom_components/laifen_l1_pro` 文件夹复制到 HA 配置目录的 `custom_components/` 下。
+3. 重启 Home Assistant Core。
+
+## 添加灯具
+
+确保灯具在 HA 的蓝牙覆盖范围内，打开「设置 → 设备与服务」。
+
+- 如果 HA 已发现灯具，选择该设备并按提示确认。
+- 如果没有看到灯具，选择「添加集成 → Laifen L1 Pro」，从扫描结果中选择灯具，或输入灯具的 BLE 地址。
+
+添加成功后，可在设备页面控制灯具。如果连接失败，先关闭手机上的徕芬 App 或断开 nRF Connect 与灯具的连接，再重试。
 
 [日常看板使用指南](docs/daily-dashboard.md)
+
+## 更新
+
+- 通过 **HACS 或 Marketplace** 安装的用户可在原渠道更新集成。如果 Marketplace 尚未显示新版，可在集成页面的菜单中选择「刷新信息」。
+- [手动安装](#手动安装)的用户请下载并解压新版，用新版的 `laifen_l1_pro` 文件夹完整替换原目录。
+
+更新后重启 Home Assistant Core，继续使用原有设备，无需重新添加。
 
 [变更日志](CHANGELOG.md)
 
