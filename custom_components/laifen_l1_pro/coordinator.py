@@ -2,7 +2,7 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, time
 from enum import StrEnum
 
@@ -13,6 +13,41 @@ from .client import LampClient, LampError, LampIdentity, LampSessionChanged, Lam
 class Zone(StrEnum):
     UPPER = "upper"
     LOWER = "lower"
+
+
+def master_brightness(lighting: p.Lighting) -> int:
+    """Off zones can retain a level that must not affect the master slider."""
+    return max(
+        lighting.upper_pct if lighting.upper_on else 0,
+        lighting.lower_pct if lighting.lower_on else 0,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MasterOptions:
+    brightness_pct: int | None = None
+    kelvin: int | None = None
+    scene: p.Scene | None = None
+
+    def target(self, lighting: p.Lighting) -> p.Lighting:
+        if self.kelvin is not None:
+            lighting = replace(lighting, kelvin=self.kelvin)
+        brightness = self.brightness_pct
+        if brightness is None:
+            return lighting
+
+        peak = master_brightness(lighting)
+
+        def scale(value: int) -> int:
+            if not peak:
+                return brightness
+            return max(1, round(value * brightness / peak))
+
+        return replace(
+            lighting,
+            upper_pct=scale(lighting.upper_pct) if lighting.upper_on else lighting.upper_pct,
+            lower_pct=scale(lighting.lower_pct) if lighting.lower_on else lighting.lower_pct,
+        )
 
 
 class Setting(StrEnum):
@@ -60,6 +95,8 @@ class LampCoordinator:
         self._clock = clock
         self.identity: LampIdentity | None = None
         self.faults: p.Faults | None = None
+        # Original mix and last confirmed result of proportional dimming.
+        self._dimming: tuple[p.Lighting, p.Lighting] | None = None
         self._listeners: set[Callable[[], None]] = set()
         client.on_state = self._state_changed
 
@@ -71,7 +108,12 @@ class LampCoordinator:
         self._listeners.add(listener)
         return lambda: self._listeners.discard(listener)
 
-    def _state_changed(self, _) -> None:
+    def _state_changed(self, state: p.LampState | None) -> None:
+        if self._dimming is not None and (
+            state is None or not state.power or state.scene != p.Scene.FREE
+            or state.lighting != replace(self._dimming[1], kelvin=state.kelvin)
+        ):
+            self._dimming = None
         for listener in tuple(self._listeners):
             listener()
 
@@ -130,18 +172,57 @@ class LampCoordinator:
             await self._ack(p.SEAT_DISTANCE, bytes((distance,)))
             return await self._confirm(wire, lambda s: predicate(s) and s.seat_distance == distance)
 
-    async def _set_master(self, on: bool) -> None:
-        await self._mutate(p.MASTER, bytes((on,)), lambda s: s.power == on)
+    async def _set_master(self, on: bool, *, wait_for_zones: bool = False) -> p.LampState:
+        return await self._mutate(
+            p.MASTER, bytes((on,)),
+            lambda s: s.power == on and (not wait_for_zones or s.upper_on or s.lower_on),
+        )
 
     async def async_set_master(
-        self, on: bool | None, *, allow_toggle_on: Callable[[], bool] | None = None,
+        self, on: bool | None, options: MasterOptions = MasterOptions(), *,
+        resolve_toggle: Callable[[], MasterOptions] | None = None,
     ) -> None:
         async with self.client.transaction():
-            current = (await self._read_status()).power
+            state = await self._read_status()
             if on is None:
-                on = not current and (allow_toggle_on is None or allow_toggle_on())
-            if current != on:
-                await self._set_master(on)
+                on = not state.power
+                if on and resolve_toggle is not None:
+                    options = resolve_toggle()
+            if not on or options.brightness_pct == 0:
+                if state.power:
+                    await self._set_master(False)
+                return
+            if options.brightness_pct is not None:
+                self._brightness(options.brightness_pct)
+            if options.kelvin is not None:
+                self._kelvin(options.kelvin)
+
+            if options == MasterOptions():
+                if not state.power:
+                    await self._set_master(True)
+                return
+
+            preset = p.PRESETS.get(options.scene)
+            if not state.power:
+                # Powered-off status clears both zone flags. Scale only after restoration.
+                state = await self._set_master(True, wait_for_zones=preset is None)
+            if preset is None and not (state.upper_on or state.lower_on):
+                raise LampError("no active lamp zone was reported after power-on")
+
+            base = preset or state.lighting
+            if preset is None and options.brightness_pct is not None and self._dimming is not None:
+                base = replace(self._dimming[0], kelvin=state.kelvin)
+            target = options.target(base)
+            scene = options.scene if options.scene is not None and preset == target else p.Scene.FREE
+            if target != state.lighting or (options.scene is not None and state.scene != scene):
+                await self._apply_scene(scene, target)
+                confirmed = self.state
+                if (
+                    options.brightness_pct is not None and confirmed is not None and confirmed.power
+                    and confirmed.scene == p.Scene.FREE and confirmed.lighting == target
+                ):
+                    # One-percent quantization must not turn a 100:12 ratio into 1:1.
+                    self._dimming = (base, target)
 
     @staticmethod
     def _brightness(value: int) -> None:

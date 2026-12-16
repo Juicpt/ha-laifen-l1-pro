@@ -9,9 +9,11 @@ views:
           - type: tile
             entity: light.laifen_example_master
             tap_action:
-              action: toggle
+              action: more-info
             icon_tap_action:
               action: toggle
+            features:
+              - type: light-brightness
             grid_options:
               columns: 12
           - type: tile

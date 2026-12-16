@@ -32,6 +32,11 @@ class SimulatedLamp:
         self.kelvin = 4000
         self.upper_on = True
         self.lower_on = True
+        self.upper_pct = 40
+        self.lower_pct = 30
+        self.scene = 0
+        self.restore_zones = None
+        self.ignore_scene = False
         self.key_sound = True
         self.occupied = False
         self.reject_release = False
@@ -67,8 +72,9 @@ class SimulatedLamp:
         payload = bytearray(43)
         payload[:15] = b"LFFL01-P-TEST".ljust(15, b"\0")
         payload[15:21] = bytes.fromhex("123456789ABC")
-        payload[21:26] = bytes((self.power, self.upper_on, 40, self.lower_on, 30))
+        payload[21:26] = bytes((self.power, self.upper_on, self.upper_pct, self.lower_on, self.lower_pct))
         payload[26:28] = self.kelvin.to_bytes(2, "big")
+        payload[41] = self.scene
         payload[42] = self.key_sound
         return bytes(payload)
 
@@ -137,6 +143,15 @@ class SimulatedLink:
                 reply, data = p.STATUS_REPLY, self.lamp.status()
             case p.MASTER:
                 self.lamp.power = bool(payload[0])
+                if self.lamp.power and self.lamp.restore_zones is not None:
+                    self.lamp.upper_on, self.lamp.lower_on = self.lamp.restore_zones
+            case p.SET_SCENE:
+                if not self.lamp.ignore_scene:
+                    scene, upper, up, lower, down, high, low = payload
+                    self.lamp.scene = scene
+                    self.lamp.upper_on, self.lamp.upper_pct = bool(upper), up
+                    self.lamp.lower_on, self.lamp.lower_pct = bool(lower), down
+                    self.lamp.kelvin = high * 256 + low
             case p.UPPER_POWER:
                 self.lamp.upper_on = bool(payload[0])
             case p.LOWER_POWER:
@@ -797,7 +812,9 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             "homeassistant.helpers.entity": helpers,
             "homeassistant.components.light": SimpleNamespace(
                 ATTR_BRIGHTNESS="brightness", ATTR_WHITE="white",
-                ColorMode=SimpleNamespace(ONOFF="onoff", BRIGHTNESS="brightness"),
+                ATTR_COLOR_TEMP_KELVIN="color_temp_kelvin", ATTR_EFFECT="effect",
+                ColorMode=SimpleNamespace(COLOR_TEMP="color_temp", BRIGHTNESS="brightness", ONOFF="onoff"),
+                LightEntityFeature=SimpleNamespace(EFFECT=4),
                 LightEntity=type("LightEntity", (Entity,), {}),
                 process_turn_on_params=lambda hass, light, kwargs: {**getattr(hass, "profile", {}), **kwargs},
                 filter_turn_on_params=lambda light, params: params,
@@ -970,6 +987,133 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
             await refresh.async_press()
         self.assertEqual("bluetooth_connection_failed", error.exception.translation_key)
         self.assertEqual(4600, controller.state.kelvin)
+
+    async def master_light(self):
+        controller = await self.start_short()
+        lights, _, _ = self.load_entities()
+        master = lights.MasterLight(controller)
+        master.hass = self.hass
+        return master
+
+    async def test_master_controls_report_only_device_state(self):
+        master = await self.master_light()
+        self.assertEqual({"color_temp"}, master._attr_supported_color_modes)
+        self.assertEqual((2900, 5700), (master._attr_min_color_temp_kelvin, master._attr_max_color_temp_kelvin))
+        self.assertTrue(master._attr_supported_features & 4)
+        self.assertEqual(
+            ["free", "reading", "screen_reading", "focus", "drawing", "story_time"], master._attr_effect_list,
+        )
+        self.assertIsNone(master.brightness)
+        self.assertIsNone(master.color_temp_kelvin)
+        self.assertIsNone(master.effect)
+        self.lamp.power = True
+        self.lamp.upper_on = False
+        self.lamp.upper_pct = 100
+        self.lamp.lower_pct = 60
+        self.lamp.scene = 6  # App-only custom scene
+        await master.controller.async_refresh()
+        self.assertEqual(153, master.brightness)
+        self.assertEqual(4000, master.color_temp_kelvin)
+        self.assertIsNone(master.effect)
+
+    async def test_master_combines_brightness_and_favorite_color_in_one_write(self):
+        master = await self.master_light()
+        self.lamp.power = True
+        self.lamp.scene = 1
+        self.lamp.upper_pct, self.lamp.lower_pct = 100, 50
+        await master.async_turn_on(brightness=153, color_temp_kelvin=3833)
+        link, = self.lamp.links
+        self.assertEqual([0x4102, 0x4103, 0x0306, 0x4103], [op for op, _ in link.requests])
+        self.assertEqual(bytes((0, 1, 60, 1, 30, 0x0E, 0xF6)), link.requests[2][1])
+        self.assertEqual((153, 3830, "free"), (master.brightness, master.color_temp_kelvin, master.effect))
+
+    async def test_master_toggle_scales_restored_zones_and_ignores_saved_off_levels(self):
+        master = await self.master_light()
+        self.lamp.power = True
+        await master.controller.async_refresh()
+        self.lamp.power = self.lamp.upper_on = self.lamp.lower_on = False
+        self.lamp.restore_zones = (False, True)
+        self.lamp.upper_pct = 90
+        await master.async_toggle(brightness=204, color_temp_kelvin=4767)
+        self.assertEqual(p.Lighting(False, 90, True, 80, 4770), master.controller.state.lighting)
+        self.assertEqual(204, master.brightness)
+        self.assertEqual([0x4102, 0x4103, 0x0108, 0x4103, 0x0306, 0x4103],
+                         [op for op, _ in self.lamp.links[-1].requests])
+
+    async def test_master_minimum_does_not_extinguish_a_zone_and_zero_turns_off(self):
+        master = await self.master_light()
+        self.lamp.power = True
+        self.lamp.upper_pct, self.lamp.lower_pct = 100, 12
+        await master.async_turn_on(brightness=1)
+        self.assertEqual(p.Lighting(True, 1, True, 1, 4000), master.controller.state.lighting)
+        await master.async_turn_on(brightness=0)
+        self.assertFalse(master.is_on)
+
+    async def test_master_preserves_ratio_through_rounding_until_device_levels_change(self):
+        master = await self.master_light()
+        await master.async_turn_on(effect="screen_reading")
+        await master.async_turn_on(brightness=1)
+        await master.async_turn_on(color_temp_kelvin=4500)
+        self.lamp.key_sound = False
+        await master.async_turn_on(brightness=255)
+        self.assertEqual(p.Lighting(True, 100, True, 12, 4500), master.controller.state.lighting)
+        self.lamp.upper_pct, self.lamp.lower_pct = 20, 40
+        await master.async_turn_on(brightness=153)
+        self.assertEqual(p.Lighting(True, 30, True, 60, 4500), master.controller.state.lighting)
+
+    async def test_master_unsolicited_status_updates_brightness_color_and_effect(self):
+        self.entry.options = {}
+        self.assertTrue(await self.runtime.setup_entry(self.hass, self.entry))
+        controller = self.entry.runtime_data.controller
+        lights, _, _ = self.load_entities()
+        master = lights.MasterLight(controller)
+        await master.async_turn_on(effect="reading")
+        self.lamp.upper_on, self.lamp.lower_pct = False, 50
+        self.lamp.kelvin, self.lamp.scene = 5000, 3
+        self.lamp.links[-1].notify(p.STATUS_REPLY, self.lamp.status())
+        self.assertEqual((128, 5000, "focus"), (master.brightness, master.color_temp_kelvin, master.effect))
+        await master.controller.client.close()
+
+    async def test_master_does_not_write_an_all_off_scene_before_zones_restore(self):
+        master = await self.master_light()
+        self.lamp.upper_on = self.lamp.lower_on = False
+        self.lamp.power = True
+        with self.assertRaises(ConfigEntryError):
+            await master.async_turn_on(brightness=153)
+        self.assertEqual([0x4102, 0x4103], [op for op, _ in self.lamp.links[-1].requests])
+
+    async def test_master_effect_and_manual_adjustment_preserve_zone_selection(self):
+        master = await self.master_light()
+        await master.async_turn_on(effect="focus")
+        self.assertTrue(master.is_on)
+        self.assertEqual(p.Lighting(False, 0, True, 50, 5000), master.controller.state.lighting)
+        self.assertEqual("focus", master.effect)
+        await master.async_turn_on(color_temp_kelvin=2900)
+        self.assertEqual(p.Lighting(False, 0, True, 50, 2900), master.controller.state.lighting)
+        self.assertEqual("free", master.effect)
+        await master.async_turn_on(effect="reading", brightness=153, color_temp_kelvin=5700)
+        self.assertEqual(p.Lighting(True, 60, True, 30, 5700), master.controller.state.lighting)
+        self.assertEqual("free", master.effect)
+        await master.async_turn_on(effect="reading", brightness=255, color_temp_kelvin=4000)
+        self.assertEqual("reading", master.effect)
+        await master.async_turn_on(effect="free")
+        self.assertEqual("free", master.effect)
+        self.assertEqual(p.Lighting(True, 100, True, 50, 4000), master.controller.state.lighting)
+
+    async def test_master_invalid_effect_never_turns_on_lamp(self):
+        master = await self.master_light()
+        with self.assertRaises(ValueError):
+            await master.async_turn_on(effect="unsupported")
+        self.assertFalse(self.lamp.power)
+
+    async def test_master_write_needs_readback_and_is_not_repeated(self):
+        master = await self.master_light()
+        self.lamp.power = True
+        self.lamp.ignore_scene = True
+        with self.assertRaises(ConfigEntryError):
+            await master.async_turn_on(brightness=255)
+        self.assertEqual(102, master.brightness)
+        self.assertEqual(1, sum(op == 0x0306 for op, _ in self.lamp.links[-1].requests))
 
     async def test_toggle_reads_real_state_and_honors_zero_brightness(self):
         controller = await self.start_short()

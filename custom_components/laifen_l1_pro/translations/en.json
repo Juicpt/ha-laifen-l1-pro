@@ -65,7 +65,19 @@
     },
     "light": {
       "master": {
-        "name": "All lights"
+        "name": "All lights",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "free": "Manual",
+              "reading": "Reading",
+              "screen_reading": "Screen reading",
+              "focus": "Focus",
+              "drawing": "Drawing",
+              "story_time": "Story time"
+            }
+          }
+        }
       },
       "upper": {
         "name": "Upper light"

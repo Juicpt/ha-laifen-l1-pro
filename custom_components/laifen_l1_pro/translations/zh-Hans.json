@@ -65,7 +65,19 @@
     },
     "light": {
       "master": {
-        "name": "本灯总开关"
+        "name": "本灯总开关",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "free": "自由调节",
+              "reading": "全桌读写",
+              "screen_reading": "屏幕阅读",
+              "focus": "专注提升",
+              "drawing": "绘画文创",
+              "story_time": "童话伴读"
+            }
+          }
+        }
       },
       "upper": {
         "name": "上灯"

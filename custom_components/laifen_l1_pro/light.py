@@ -1,10 +1,15 @@
-"""Separate master power, upper dimmer, and lower dimmer."""
+"""Native master controls and independent upper and lower dimmers."""
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS, ATTR_WHITE, ColorMode, LightEntity, filter_turn_on_params, process_turn_on_params,
+    ATTR_BRIGHTNESS, ATTR_COLOR_TEMP_KELVIN, ATTR_EFFECT, ATTR_WHITE,
+    ColorMode, LightEntity, LightEntityFeature, filter_turn_on_params, process_turn_on_params,
 )
+from homeassistant.exceptions import ServiceValidationError
 
-from .coordinator import Zone
+from . import protocol as p
+from .coordinator import MasterOptions, Zone, master_brightness
 from .entity import LaifenEntity, run_command
+
+_EFFECTS = {scene.name.lower(): scene for scene in p.Scene}
 
 
 def _toggle_on_params(light, kwargs):
@@ -20,14 +25,31 @@ def _brightness_percent(value: int | None) -> int | None:
     return max(1, round(100 * value / 255))
 
 
+def _master_options(params) -> MasterOptions:
+    if params is None:
+        return MasterOptions(brightness_pct=0)
+    kelvin = params.get(ATTR_COLOR_TEMP_KELVIN)
+    if kelvin is not None:
+        # HA favorites can land between the lamp's 10 K steps.
+        kelvin = (kelvin + p.KELVIN_STEP // 2) // p.KELVIN_STEP * p.KELVIN_STEP
+    effect = params.get(ATTR_EFFECT)
+    if effect is not None and effect not in _EFFECTS:
+        raise ServiceValidationError(f"Unknown lamp effect: {effect}")
+    return MasterOptions(_brightness_percent(params.get(ATTR_BRIGHTNESS)), kelvin, _EFFECTS.get(effect))
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     controller = entry.runtime_data.controller
     async_add_entities([MasterLight(controller), ZoneLight(controller, Zone.UPPER), ZoneLight(controller, Zone.LOWER)])
 
 
 class MasterLight(LaifenEntity, LightEntity):
-    _attr_supported_color_modes = {ColorMode.ONOFF}
-    _attr_color_mode = ColorMode.ONOFF
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _attr_color_mode = ColorMode.COLOR_TEMP
+    _attr_min_color_temp_kelvin = p.MIN_KELVIN
+    _attr_max_color_temp_kelvin = p.MAX_KELVIN
+    _attr_supported_features = LightEntityFeature.EFFECT
+    _attr_effect_list = list(_EFFECTS)
 
     def __init__(self, controller):
         super().__init__(controller, "master")
@@ -37,8 +59,27 @@ class MasterLight(LaifenEntity, LightEntity):
         state = self.controller.state
         return state.power if state is not None else None
 
+    @property
+    def brightness(self):
+        state = self.controller.state
+        if state is None or not state.power:
+            return None
+        return round(255 * master_brightness(state.lighting) / 100)
+
+    @property
+    def color_temp_kelvin(self):
+        state = self.controller.state
+        return state.kelvin if state is not None else None
+
+    @property
+    def effect(self):
+        state = self.controller.state
+        if state is None or state.scene not in p.Scene:
+            return None
+        return p.Scene(state.scene).name.lower()
+
     async def async_turn_on(self, **kwargs):
-        await run_command(self.controller.async_set_master(True))
+        await run_command(self.controller.async_set_master(True, _master_options(kwargs)))
 
     async def async_turn_off(self, **kwargs):
         await run_command(self.controller.async_set_master(False))
@@ -48,7 +89,7 @@ class MasterLight(LaifenEntity, LightEntity):
             await super().async_toggle(**kwargs)
             return
         await run_command(self.controller.async_set_master(
-            None, allow_toggle_on=lambda: _toggle_on_params(self, kwargs) is not None,
+            None, resolve_toggle=lambda: _master_options(_toggle_on_params(self, kwargs)),
         ))
 
 
