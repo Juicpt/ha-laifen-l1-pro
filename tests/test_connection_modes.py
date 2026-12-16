@@ -1074,6 +1074,14 @@ class HomeAssistantConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((128, 5000, "focus"), (master.brightness, master.color_temp_kelvin, master.effect))
         await master.controller.client.close()
 
+    async def test_master_switches_ratio_even_if_two_presets_dim_to_identical_levels(self):
+        master = await self.master_light()
+        await master.async_turn_on(effect="screen_reading", brightness=1)
+        await master.async_turn_on(effect="reading", brightness=1)
+        self.assertEqual([0x4102, 0x4103], [op for op, _ in self.lamp.links[-1].requests])
+        await master.async_turn_on(brightness=255)
+        self.assertEqual(p.Lighting(True, 100, True, 50, 4000), master.controller.state.lighting)
+
     async def test_master_does_not_write_an_all_off_scene_before_zones_restore(self):
         master = await self.master_light()
         self.lamp.upper_on = self.lamp.lower_on = False

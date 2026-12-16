@@ -216,13 +216,14 @@ class LampCoordinator:
             scene = options.scene if options.scene is not None and preset == target else p.Scene.FREE
             if target != state.lighting or (options.scene is not None and state.scene != scene):
                 await self._apply_scene(scene, target)
-                confirmed = self.state
-                if (
-                    options.brightness_pct is not None and confirmed is not None and confirmed.power
-                    and confirmed.scene == p.Scene.FREE and confirmed.lighting == target
-                ):
-                    # One-percent quantization must not turn a 100:12 ratio into 1:1.
-                    self._dimming = (base, target)
+            # Distinct mixes can both round to 1% / 1%. Keep the requested
+            # ratio even if the readback already matched and no write was needed.
+            confirmed = self.state
+            if (
+                options.brightness_pct is not None and confirmed is not None and confirmed.power
+                and confirmed.scene == p.Scene.FREE and confirmed.lighting == target
+            ):
+                self._dimming = (base, target)
 
     @staticmethod
     def _brightness(value: int) -> None:
